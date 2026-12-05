@@ -262,7 +262,10 @@ export const MeterReadingModal: React.FC<MeterReadingModalProps> = ({
         existingLog?.special_items_note || note || '',
         Number(room.outstanding_balance) || 0,
         prevMeter,
-        existingLog ? Number(existingLog.late_fee) || 0 : 0
+        existingLog ? Number(existingLog.late_fee) || 0 : 0,
+        existingLog && existingLog.contribution_deducted !== undefined && existingLog.contribution_deducted !== null
+          ? Number(existingLog.contribution_deducted)
+          : 0
       );
 
       const { error: logErr } = await supabase

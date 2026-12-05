@@ -1,5 +1,5 @@
 // Helper utilities for LINE OA System Messages (Multi-bubble, Image, and PDF support)
-// Version 2.21 - 18 System Message Studio Templates across Onboarding, Billing, and Resident Services
+// Version 2.27 - 21 System Message Studio Templates across Onboarding, Billing, and Resident Services (100% Wired)
 
 export type LineMessageBubbleType = 'text' | 'image' | 'pdf';
 
@@ -25,7 +25,7 @@ export interface LineTemplateDefinition {
 // User-curated default messages preserved from Supabase condo_config
 export const DEFAULT_LINE_TEMPLATES: Record<string, LineTemplateDefinition> = {
   // ==========================================
-  // CATEGORY 1: REGISTRATION & ONBOARDING (10)
+  // CATEGORY 1: REGISTRATION & ONBOARDING (11)
   // ==========================================
   LINE_WELCOME_NEW_FRIEND: {
     title: 'ข้อความต้อนรับผู้ใช้ใหม่เมื่อกดเพิ่มเพื่อน (Follow Event)',
@@ -204,9 +204,28 @@ export const DEFAULT_LINE_TEMPLATES: Record<string, LineTemplateDefinition> = {
       { tag: '{admin_hours}', label: 'เวลาทำการ', desc: '12.00 - 24.00 น.' },
     ],
   },
+  LINE_ADMIN_LINK_WELCOME: {
+    title: 'ข้อความต้อนรับเมื่อแอดมินช่วยผูกห้องให้ (Admin-Assisted Link Welcome)',
+    badge: '🤝 แอดมินผูกห้องให้',
+    category: 'registration',
+    description: 'ข้อความที่จะส่งเข้าแชทลูกบ้านอัตโนมัติเมื่อแอดมินกดผูกห้องให้จากหน้าจัดการ LINE',
+    defaultBubbles: [
+      {
+        id: '1',
+        type: 'text',
+        text: `🎉 ยินดีต้อนรับค่ะคุณ {owner_name}!\n\nแอดมินนิติคอนโดได้ดำเนินการผูกบัญชี LINE ของท่านเข้ากับห้อง "{room_no}" เรียบร้อยแล้วนะคะ ✅\n\n📌 จากนี้ไปท่านสามารถ:\n- ดูบิลค่าน้ำและค่าส่วนกลางผ่าน LINE ได้ทันที\n- รับการแจ้งเตือนยอดชำระประจำเดือน\n- ส่งสลิปโอนเงินผ่านห้องแชทนี้ได้เลยค่ะ 😊\n\n🕒 เวลาทำการแอดมินตอบแชท: {admin_hours}`,
+      },
+    ],
+    allowedTags: [
+      { tag: '{owner_name}', label: 'ชื่อเจ้าของ', desc: 'คุณสมศักดิ์' },
+      { tag: '{room_no}', label: 'เลขห้อง', desc: '674/001' },
+      { tag: '{condo_name}', label: 'ชื่อคอนโด', desc: 'สมบูรณ์คอนโดทาวน์' },
+      { tag: '{admin_hours}', label: 'เวลาทำการ', desc: '12.00 - 24.00 น.' },
+    ],
+  },
 
   // ==========================================
-  // CATEGORY 2: BILLING, RECEIPTS & SLIPS (4)
+  // CATEGORY 2: BILLING, RECEIPTS & SLIPS (6)
   // ==========================================
   LINE_SLIP_RECEIVED: {
     title: 'ข้อความตอบรับเมื่อลูกบ้านส่งรูปสลิปโอนเงิน (Slip Acknowledgement)',
@@ -234,15 +253,17 @@ export const DEFAULT_LINE_TEMPLATES: Record<string, LineTemplateDefinition> = {
       {
         id: '1',
         type: 'text',
-        text: `🧾 ใบเสร็จรับเงินค่าใช้จ่ายส่วนกลางและค่าน้ำประปา\nOfficial Receipt - {condo_name}\n\n🏠 ห้องชุด / Room: {room_no}\n📅 รอบบิล / Period: {period}\n🔢 เลขที่ใบเสร็จ / Receipt No: {receipt_no}\n💰 ยอดที่ชำระแล้ว / Amount Paid: {paid_amount} บาท (THB)\n📆 วันที่บันทึกชำระ / Date: {payment_date}\n\nขอบพระคุณที่ชำระค่าใช้จ่ายตรงเวลาครับ 🙏\nThank you for your prompt payment.`,
+        text: `🧾 ใบเสร็จรับเงินค่าใช้จ่ายส่วนกลางและค่าน้ำประปา\nOfficial Receipt - {condo_name}\n\n🏠 ห้องชุด / Room: {room_no}\n📅 รอบบิล / Period: {period}\n🔢 เลขที่ใบเสร็จ / Receipt No: {receipt_no}\n💰 ยอดที่ชำระแล้ว / Amount Paid: {paid_amount} บาท (THB) ({payment_method})\n📆 วันที่บันทึกชำระ / Date: {payment_date}{partial_note}\n\nขอบพระคุณที่ชำระค่าใช้จ่ายตรงเวลาครับ 🙏\nThank you for your prompt payment.`,
       },
     ],
     allowedTags: [
       { tag: '{room_no}', label: 'เลขห้อง', desc: '674/001' },
-      { tag: '{period}', label: 'รอบบิล', desc: '2026-11' },
-      { tag: '{receipt_no}', label: 'เลขที่ใบเสร็จ', desc: '674/001-2026-11-R1' },
+      { tag: '{period}', label: 'รอบบิล', desc: '2026-12' },
+      { tag: '{receipt_no}', label: 'เลขที่ใบเสร็จ', desc: '674/001-2026-12-R1' },
       { tag: '{paid_amount}', label: 'ยอดเงินที่ชำระ', desc: '380.00' },
-      { tag: '{payment_date}', label: 'วันที่ชำระ', desc: '28/11/2026' },
+      { tag: '{payment_date}', label: 'วันที่ชำระ', desc: '05/12/2569' },
+      { tag: '{payment_method}', label: 'ช่องทางชำระ', desc: 'โอนเงิน' },
+      { tag: '{partial_note}', label: 'หมายเหตุชำระบางส่วน', desc: 'คงเหลือค้างชำระ 300 บ.' },
       { tag: '{condo_name}', label: 'ชื่อคอนโด', desc: 'สมบูรณ์คอนโดทาวน์' },
     ],
   },
@@ -287,6 +308,64 @@ export const DEFAULT_LINE_TEMPLATES: Record<string, LineTemplateDefinition> = {
       { tag: '{period}', label: 'รอบบิล', desc: '2026-11' },
       { tag: '{total_due}', label: 'ยอดสุทธิ', desc: '380.00' },
       { tag: '{due_date}', label: 'กำหนดชำระ', desc: '05/12/2026' },
+    ],
+  },
+  LINE_BILL_SINGLE_PUSH: {
+    title: 'ข้อความใบแจ้งหนี้รายห้อง (เมื่อแอดมินกดส่งบิลเข้า LINE)',
+    badge: '🧾 ส่งบิลรายห้อง',
+    category: 'billing',
+    description: 'แม่แบบข้อความใบแจ้งหนี้เดี่ยวที่ใช้เมื่อแอดมินกดส่งบิลเข้า LINE ให้ลูกบ้าน',
+    defaultBubbles: [
+      {
+        id: '1',
+        type: 'text',
+        text: `🧾 แจ้งใบแจ้งหนี้ประจำรอบ {period}\nMonthly Invoice - Period {period}\n{condo_name}\nห้อง / Room: {room_no} ({owner_name})\n━━━━━━━━━━━━━━\n💧 มิเตอร์น้ำ / Water Meter: {prev_meter} ➔ {curr_meter} ({water_units} Units)\n1. ค่าน้ำประปา / Water Supply ({water_units} × {water_rate} บ.): {water_amount} บ.\n2. ค่าบำบัดน้ำเสีย / Wastewater ({water_units} × {wastewater_rate} บ.): {wastewater_amount} บ.\n3. ค่าส่วนกลาง / Common Fee: {common_fee} บ.\n{extra_items}━━━━━━━━━━━━━━\n💰 ยอดรวมที่ต้องชำระ / Total Due: {total_due} บาท / THB\n📅 กำหนดชำระภายในวันที่ / Due Date: {due_date}\n\n🏦 ช่องทางโอนชำระ / Payment Transfer:\n{bank_name} เลขบัญชี / A/C: {bank_account_no}\nชื่อบัญชี / A/C Name: {bank_account_name}\n\nเมื่อโอนชำระแล้ว รบกวนส่งรูปสลิปในแชตนี้ได้เลยครับ 🙏\nPlease attach transfer slip in this chat after payment.`,
+      },
+    ],
+    allowedTags: [
+      { tag: '{period}', label: 'รอบบิล', desc: '2026-12' },
+      { tag: '{condo_name}', label: 'ชื่อคอนโด', desc: 'สมบูรณ์คอนโดทาวน์' },
+      { tag: '{room_no}', label: 'เลขห้อง', desc: '674/001' },
+      { tag: '{owner_name}', label: 'ชื่อเจ้าของ', desc: 'คุณสมศักดิ์' },
+      { tag: '{prev_meter}', label: 'มิเตอร์ก่อนหน้า', desc: '1037' },
+      { tag: '{curr_meter}', label: 'มิเตอร์ล่าสุด', desc: '1044' },
+      { tag: '{water_units}', label: 'หน่วยน้ำ', desc: '7' },
+      { tag: '{water_rate}', label: 'เรทค่าน้ำ', desc: '35' },
+      { tag: '{water_amount}', label: 'ค่าน้ำ', desc: '245' },
+      { tag: '{wastewater_rate}', label: 'เรทบำบัดน้ำ', desc: '5' },
+      { tag: '{wastewater_amount}', label: 'ค่าบำบัดน้ำ', desc: '35' },
+      { tag: '{common_fee}', label: 'ค่าส่วนกลาง', desc: '300' },
+      { tag: '{extra_items}', label: 'รายการเพิ่มเติม/ส่วนลด', desc: '' },
+      { tag: '{total_due}', label: 'ยอดรวมสุทธิ', desc: '580.00' },
+      { tag: '{due_date}', label: 'กำหนดชำระ', desc: '05/12/2026' },
+      { tag: '{bank_name}', label: 'ชื่อธนาคาร', desc: 'กสิกรไทย' },
+      { tag: '{bank_account_no}', label: 'เลขบัญชี', desc: '098-8-82502-3' },
+      { tag: '{bank_account_name}', label: 'ชื่อบัญชี', desc: 'นิติบุคคลอาคารชุด สมบูรณ์' },
+    ],
+  },
+  LINE_BILL_MULTI_ROOM: {
+    title: 'ข้อความใบแจ้งหนี้รวมหลายห้อง (เจ้าของหลายห้อง & ดูบิลหลายห้อง)',
+    badge: '🏘️ บิลรวมหลายห้อง',
+    category: 'billing',
+    description: 'ใช้ทั้งตอนแอดมินกดส่งบิลรวมหลายห้อง และตอนลูกบ้านที่ผูกหลายห้องพิมพ์ "ดูบิล"',
+    defaultBubbles: [
+      {
+        id: '1',
+        type: 'text',
+        text: `🧾 แจ้งใบแจ้งหนี้รวม {room_count} ห้องชุด ประจำรอบ {period}\nConsolidated Invoice for {room_count} Rooms - Period {period}\n{condo_name}\nผู้รับ / Resident: {owner_name}\n━━━━━━━━━━━━━━\n{room_blocks}\n━━━━━━━━━━━━━━\n💰 ยอดรวมทุกห้องที่ต้องชำระ / Total Amount Due: {total_all_rooms} บาท / THB\n📅 กำหนดชำระภายในวันที่ / Due Date: {due_date}\n\n🏦 ช่องทางโอนชำระ / Payment Transfer:\n{bank_name} เลขบัญชี / A/C: {bank_account_no}\nชื่อบัญชี / A/C Name: {bank_account_name}\n\nเมื่อโอนชำระแล้ว รบกวนส่งรูปสลิปในแชตนี้ได้เลยครับ 🙏\nPlease attach transfer slip in this chat after payment.`,
+      },
+    ],
+    allowedTags: [
+      { tag: '{room_count}', label: 'จำนวนห้อง', desc: '3' },
+      { tag: '{period}', label: 'รอบบิล', desc: '2026-12' },
+      { tag: '{condo_name}', label: 'ชื่อคอนโด', desc: 'สมบูรณ์คอนโดทาวน์' },
+      { tag: '{owner_name}', label: 'ชื่อเจ้าของ', desc: 'คุณสมศักดิ์' },
+      { tag: '{room_blocks}', label: 'รายละเอียดแต่ละห้อง', desc: 'รายการย่อยรายห้อง' },
+      { tag: '{total_all_rooms}', label: 'ยอดรวมทุกห้อง', desc: '1,440.00' },
+      { tag: '{due_date}', label: 'กำหนดชำระ', desc: '05/12/2026' },
+      { tag: '{bank_name}', label: 'ชื่อธนาคาร', desc: 'กสิกรไทย' },
+      { tag: '{bank_account_no}', label: 'เลขบัญชี', desc: '098-8-82502-3' },
+      { tag: '{bank_account_name}', label: 'ชื่อบัญชี', desc: 'นิติบุคคลอาคารชุด สมบูรณ์' },
     ],
   },
 
@@ -355,11 +434,12 @@ export const DEFAULT_LINE_TEMPLATES: Record<string, LineTemplateDefinition> = {
       {
         id: '1',
         type: 'text',
-        text: `🏗️ โครงการเงินระดมทุนซ่อมแซมและปรับปรุงอาคาร\nBuilding Maintenance & Renovation Fund\n{condo_name}\n\nห้องชุดที่ร่วมสมทบเงินทุนซ่อมตึก จะได้รับสิทธิ์นำยอดเงินสมทบมาหักลดหย่อนค่าส่วนกลางรายเดือนได้ตามระเบียบที่นิติบุคคลกำหนดครับ\n\n📌 ตรวจสอบยอดเงินสมทบสะสมของห้องท่าน:\nพิมพ์คำว่า "ดูบิล" หรือ "bill" เพื่อดูยอดเงินสมทบสะสมที่สามารถนำมาลดหย่อนได้ครับ 🙏`,
+        text: `🏗️ โครงการเงินระดมทุนซ่อมแซมและปรับปรุงอาคาร\nBuilding Maintenance & Renovation Fund\n{condo_name}\n\n{fund_summary}\n\nห้องชุดที่ร่วมสมทบเงินทุนซ่อมตึก จะได้รับสิทธิ์นำยอดเงินสมทบมาหักลดหย่อนค่าส่วนกลางรายเดือนได้ตามระเบียบที่นิติบุคคลกำหนดครับ\n\n📌 ตรวจสอบยอดเงินสมทบสะสมของห้องท่าน:\nพิมพ์คำว่า "ดูบิล" หรือ "bill" เพื่อดูยอดเงินสมทบสะสมที่สามารถนำมาลดหย่อนได้ครับ 🙏`,
       },
     ],
     allowedTags: [
       { tag: '{condo_name}', label: 'ชื่อคอนโด', desc: 'สมบูรณ์คอนโดทาวน์' },
+      { tag: '{fund_summary}', label: 'ยอดกองทุนรวมจริง', desc: 'ยอดระดมทุน/ใช้ไปแล้ว/คงเหลือ' },
       { tag: '{admin_hours}', label: 'เวลาทำการ', desc: '12.00 - 24.00 น.' },
     ],
   },
@@ -517,4 +597,23 @@ export function buildLineMessagesFromBubbles(
   }
 
   return messages;
+}
+
+/**
+ * Render the primary text bubble of a Studio template with placeholder substitution.
+ */
+export function renderTemplatePrimaryText(
+  raw: string | undefined,
+  defaultBubbles: LineSystemBubble[],
+  context: Record<string, string | undefined> = {}
+): string {
+  const bubbles = parseConfigToBubbles(raw, defaultBubbles);
+  const firstText = bubbles.find((b) => b.type === 'text' && (b.text || '').trim() !== '')?.text || '';
+  let out = firstText;
+  for (const [k, v] of Object.entries(context)) {
+    if (v !== undefined) {
+      out = out.split(`{${k}}`).join(v);
+    }
+  }
+  return out.trim();
 }

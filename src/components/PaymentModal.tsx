@@ -7,6 +7,7 @@ import React, { useState, useRef } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
 import { createClient } from '@/utils/supabase/client';
 import { formatRoomNo, generateReceiptNo, calculateBill, isPeriodPastDue, calculateSuggestedLateFee, getPrintableCustomItems, getLogPaidAmount } from '@/utils/billing';
+import { DEFAULT_LINE_TEMPLATES, renderTemplatePrimaryText } from '@/utils/lineTemplates';
 import { toPng } from 'html-to-image';
 
 interface PaymentModalProps {
@@ -54,7 +55,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     meterLog?.special_items_note || meterLog?.note || '',
     Number(room.outstanding_balance) || 0,
     prevM,
-    currentLateFee
+    currentLateFee,
+    meterLog && meterLog.contribution_deducted !== undefined && meterLog.contribution_deducted !== null
+      ? Number(meterLog.contribution_deducted)
+      : 0
   );
 
   const totalDue = billCalc.total_amount;
@@ -103,7 +107,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       meterLog?.special_items_note || meterLog?.note || '',
       Number(room.outstanding_balance) || 0,
       prevM,
-      lf
+      lf,
+      meterLog && meterLog.contribution_deducted !== undefined && meterLog.contribution_deducted !== null
+        ? Number(meterLog.contribution_deducted)
+        : 0
     );
     setAmountStr(String(Math.max(0, Number((updatedBill.total_amount - alreadyPaid).toFixed(2)))));
   };
@@ -275,7 +282,28 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         .eq('period', period)
         .eq('room_no', room.room_no);
 
-      // 5. Call LINE Push API
+      // 5. Call LINE Push API using Studio Receipt Caption Template
+      const paidDateStr = successReceipt?.paidTimestamp
+        ? new Date(successReceipt.paidTimestamp).toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' })
+        : new Date().toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' });
+      const partialNoteText = successReceipt?.isPartial
+        ? `\n🟡 ชำระบางส่วน • คงเหลือค้างชำระ / Remaining: ${successReceipt.remainingAfter.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท / THB`
+        : '';
+      const receiptCaptionText = renderTemplatePrimaryText(
+        config.LINE_RECEIPT_CAPTION,
+        DEFAULT_LINE_TEMPLATES.LINE_RECEIPT_CAPTION.defaultBubbles,
+        {
+          condo_name: config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์ (674)',
+          room_no: formatRoomNo(room.room_no),
+          period,
+          receipt_no: successReceipt?.receiptNo || `${formatRoomNo(room.room_no)}-${period}-R1`,
+          paid_amount: amount.toLocaleString('th-TH', { minimumFractionDigits: 2 }),
+          payment_date: paidDateStr,
+          payment_method: paymentMethod,
+          partial_note: partialNoteText,
+        }
+      );
+
       const pushRes = await fetch('/api/line/push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -284,7 +312,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           roomNo: room.room_no,
           imageUrl: publicReceiptUrl,
           period,
-          receiptText: `🧾 ใบเสร็จรับเงิน / Official Receipt\nห้อง / Room: ${formatRoomNo(room.room_no)} • เลขที่ / No: ${successReceipt?.receiptNo}\nรอบบิล / Period: ${period} • ยอดชำระ / Amount: ${amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท / THB (${paymentMethod})${successReceipt?.isPartial ? `\n🟡 ชำระบางส่วน • คงเหลือค้างชำระ / Remaining: ${successReceipt.remainingAfter.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท / THB` : ''}\nขอบพระคุณครับ / Thank you for your payment! 🙏`,
+          receiptText: receiptCaptionText,
         }),
       });
 

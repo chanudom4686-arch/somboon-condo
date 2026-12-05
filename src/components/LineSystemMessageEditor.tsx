@@ -1,7 +1,7 @@
 'use client';
 
 // LINE OA System Messages Editor with Multi-Bubble, Image & PDF Document Support
-// Version 2.21 - 18 System Messages with Category Filters (Registration, Billing, Services)
+// Version 2.27 - 21 System Messages with Category Filters (Registration, Billing, Services)
 
 import React, { useState, useRef, useMemo } from 'react';
 import { CondoConfig } from '@/types/condo';
@@ -313,7 +313,7 @@ export const LineSystemMessageEditor: React.FC<LineSystemMessageEditorProps> = (
                     : 'hover:bg-slate-200/70 text-slate-600'
                 }`}
               >
-                📝 ลงทะเบียน (10)
+                📝 ลงทะเบียน ({templateKeys.filter((k) => DEFAULT_LINE_TEMPLATES[k]?.category === 'registration').length})
               </button>
               <button
                 type="button"
@@ -324,7 +324,7 @@ export const LineSystemMessageEditor: React.FC<LineSystemMessageEditorProps> = (
                     : 'hover:bg-slate-200/70 text-slate-600'
                 }`}
               >
-                🧾 บิล & สลิปโอน (4)
+                🧾 บิล & สลิปโอน ({templateKeys.filter((k) => DEFAULT_LINE_TEMPLATES[k]?.category === 'billing').length})
               </button>
               <button
                 type="button"
@@ -335,7 +335,7 @@ export const LineSystemMessageEditor: React.FC<LineSystemMessageEditorProps> = (
                     : 'hover:bg-slate-200/70 text-slate-600'
                 }`}
               >
-                ℹ️ บริการ & ข้อมูล (4)
+                ℹ️ บริการ & ข้อมูล ({templateKeys.filter((k) => DEFAULT_LINE_TEMPLATES[k]?.category === 'info').length})
               </button>
             </div>
 

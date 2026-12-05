@@ -1,15 +1,31 @@
 // LINE OA Push Notification API for Single Room or Selected Batch of Rooms
-// Version 2.19 - Full Bilingual (TH/EN) Support for Single and Multi-room Bills & Receipt Captions
+// Version 2.27 - Full Studio Templates (Single/Multi-Room Bills & Receipt Caption), Direct User Push, and Contribution Deduction Fix
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import { cookies } from 'next/headers';
-import { formatRoomNo, calculateBill, formatConsolidatedBillText } from '@/utils/billing';
+import { formatRoomNo, calculateBill, calculateSuggestedLateFee } from '@/utils/billing';
+import {
+  parseConfigToBubbles,
+  buildLineMessagesFromBubbles,
+  DEFAULT_LINE_TEMPLATES,
+  renderTemplatePrimaryText,
+} from '@/utils/lineTemplates';
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { roomNos = [], period, mode = 'bill', customMessage = '', roomNo, imageUrl, receiptText = '' } = body;
+    const {
+      roomNos = [],
+      period,
+      mode = 'bill',
+      customMessage = '',
+      roomNo,
+      imageUrl,
+      receiptText = '',
+      userId,
+      messages: directMessages,
+    } = body;
 
     const cookieStore = await cookies();
     const supabase = createClient(cookieStore);
@@ -31,6 +47,33 @@ export async function POST(req: NextRequest) {
     const condoName = config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์ (674)';
 
     // ==========================================
+    // MODE 0: Direct Push to Specific LINE User (e.g. Admin-Assisted Room Linking Welcome)
+    // ==========================================
+    if (userId && Array.isArray(directMessages) && directMessages.length > 0) {
+      const lineRes = await fetch('https://api.line.me/v2/bot/message/push', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          to: userId,
+          messages: directMessages.slice(0, 5),
+        }),
+      });
+
+      if (!lineRes.ok) {
+        const errText = await lineRes.text();
+        return NextResponse.json({ error: `ส่ง LINE ไม่สำเร็จ: ${errText}` }, { status: 500 });
+      }
+
+      return NextResponse.json({
+        success: true,
+        sentCount: 1,
+      });
+    }
+
+    // ==========================================
     // MODE 1: Push Receipt Image to Resident
     // ==========================================
     if (mode === 'receipt_image') {
@@ -49,8 +92,24 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: `ห้อง ${formatRoomNo(targetRoomNo)} ยังไม่ได้ลงทะเบียน LINE หรือไม่มี LINE User ID` }, { status: 400 });
       }
 
+      const fallbackCaption = renderTemplatePrimaryText(
+        config.LINE_RECEIPT_CAPTION,
+        DEFAULT_LINE_TEMPLATES.LINE_RECEIPT_CAPTION.defaultBubbles,
+        {
+          condo_name: condoName,
+          room_no: formatRoomNo(targetRoomNo),
+          period: activePeriod,
+          receipt_no: body.receiptNo || `${formatRoomNo(targetRoomNo)}-${activePeriod}-R1`,
+          paid_amount: body.paidAmount || '-',
+          payment_date: new Date().toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' }),
+          payment_method: body.paymentMethod || '-',
+          partial_note: '',
+        }
+      );
+
       const captionText =
         receiptText ||
+        fallbackCaption ||
         `🧾 ใบเสร็จรับเงิน / Official Receipt\nห้อง / Room: ${formatRoomNo(targetRoomNo)} • รอบบิล / Period: ${activePeriod}\n${condoName}\nขอบพระคุณที่ชำระเงินตรงเวลาครับ / Thank you for your payment! 🙏`;
 
       const lineRes = await fetch('https://api.line.me/v2/bot/message/push', {
@@ -140,11 +199,46 @@ export async function POST(req: NextRequest) {
     for (const [lineUserId, ownerRooms] of Object.entries(roomsByLineUser)) {
       if (ownerRooms.length === 0) continue;
 
-      let messageText = '';
+      let lineMessages: any[] = [];
+      const bankName = config.BANK_NAME || 'กสิกรไทย';
+      const bankAccountNo = config.BANK_ACCOUNT_NO || '-';
+      const bankAccountName = config.BANK_ACCOUNT_NAME || condoName;
+
+      const buildExtraLines = (bill: ReturnType<typeof calculateBill>) => {
+        const extraLines: string[] = [];
+        if (bill.special_items_note && bill.special_items_note.includes('|')) {
+          bill.special_items_note.split('|').forEach((part) => {
+            if (part.trim()) extraLines.push(`• ${part.trim()}`);
+          });
+        } else if (bill.special_items !== 0) {
+          extraLines.push(
+            `• ${bill.special_items < 0 ? 'ส่วนลดพิเศษ / Special Discount' : 'รายการเพิ่มเติม / Extra Item'} (${bill.special_items_note || '-'}): ${
+              bill.special_items > 0 ? '+' : ''
+            }${bill.special_items.toLocaleString()} บ. (THB)`
+          );
+        }
+        if (bill.late_fee > 0) {
+          extraLines.push(`• เบี้ยปรับล่าช้า / Late Fee: +${bill.late_fee.toLocaleString()} บ. (THB)`);
+        }
+        if (bill.contribution_deducted > 0) {
+          extraLines.push(`• หักเครดิตสมทบทุน / Fund Credit: -${bill.contribution_deducted.toLocaleString()} บ. (THB)`);
+        }
+        if (bill.prepaid_deducted > 0) {
+          extraLines.push(`• หักเงินฝากล่วงหน้า / Prepaid Deposit: -${bill.prepaid_deducted.toLocaleString()} บ. (THB)`);
+        }
+        if (bill.outstanding_balance > 0) {
+          extraLines.push(`• ยอดค้างชำระยกมา / Arrears: +${bill.outstanding_balance.toLocaleString()} บ. (THB)`);
+        }
+        return extraLines;
+      };
 
       if (ownerRooms.length > 1 && mode !== 'custom') {
-        // Consolidated Multi-Room Bill Push (Feature A)
-        const consolidatedItems = ownerRooms.map((room) => {
+        // Consolidated Multi-Room Bill Push via Studio Template
+        let consolidatedTotal = 0;
+        let commonDueDate = '';
+        const roomBlocks: string[] = [];
+
+        for (const room of ownerRooms) {
           const log = logMap[room.room_no];
           const prevM = log ? Number(log.prev_meter) : Number(room.latest_meter) || 0;
           const currM = log ? Number(log.curr_meter) : prevM;
@@ -158,17 +252,45 @@ export async function POST(req: NextRequest) {
             log?.special_items_note || log?.note || '',
             Number(room.outstanding_balance) || 0,
             prevM,
-            log ? Number(log.late_fee) || 0 : 0
+            log ? Number(log.late_fee) || 0 : 0,
+            log && log.contribution_deducted !== undefined && log.contribution_deducted !== null
+              ? Number(log.contribution_deducted)
+              : 0
           );
-          return { room, bill };
-        });
+
+          consolidatedTotal += bill.total_amount;
+          if (!commonDueDate) commonDueDate = bill.due_date;
+
+          const extraLines = buildExtraLines(bill);
+          roomBlocks.push(
+            `🏠 ห้อง / Room: ${bill.formatted_room}\n` +
+            `• ค่าน้ำประปา / Water: ${bill.water_amount.toLocaleString()} บ. (${bill.units_used} Units [${bill.prev_meter}➔${bill.curr_meter}])\n` +
+            `• ค่าบำบัดน้ำเสีย / Wastewater: ${bill.wastewater_amount.toLocaleString()} บ.\n` +
+            `• ค่าส่วนกลาง / Common Fee: ${bill.common_fee.toLocaleString()} บ.` +
+            (extraLines.length > 0 ? '\n' + extraLines.join('\n') : '') +
+            `\n➔ รวมห้องนี้ / Subtotal: ${bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ. (THB)`
+          );
+        }
 
         const ownerName = ownerRooms[0]?.owner_name || ownerRooms[0]?.tenant_name || 'ท่านเจ้าของร่วม / Resident';
-        const formatted = formatConsolidatedBillText(ownerName, consolidatedItems, activePeriod, config);
-        messageText = formatted.messageText;
-
+        const multiBubbles = parseConfigToBubbles(
+          config.LINE_BILL_MULTI_ROOM,
+          DEFAULT_LINE_TEMPLATES.LINE_BILL_MULTI_ROOM.defaultBubbles
+        );
+        lineMessages = buildLineMessagesFromBubbles(multiBubbles, {
+          room_count: String(ownerRooms.length),
+          period: activePeriod,
+          condo_name: condoName,
+          owner_name: ownerName,
+          room_blocks: roomBlocks.join('\n\n'),
+          total_all_rooms: consolidatedTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 }),
+          due_date: commonDueDate,
+          bank_name: bankName,
+          bank_account_no: bankAccountNo,
+          bank_account_name: bankAccountName,
+        });
       } else {
-        // Single Room Bill Push
+        // Single Room Bill Push or Custom Notice Push
         const room = ownerRooms[0];
         const log = logMap[room.room_no];
         const prevM = log ? Number(log.prev_meter) : Number(room.latest_meter) || 0;
@@ -183,15 +305,26 @@ export async function POST(req: NextRequest) {
           log?.special_items_note || log?.note || '',
           Number(room.outstanding_balance) || 0,
           prevM,
-          log ? Number(log.late_fee) || 0 : 0
+          log ? Number(log.late_fee) || 0 : 0,
+          log && log.contribution_deducted !== undefined && log.contribution_deducted !== null
+            ? Number(log.contribution_deducted)
+            : 0
         );
 
+        const ownerName = room.owner_name || room.tenant_name || 'ท่านเจ้าของร่วม / Resident';
+
         if (mode === 'custom' && customMessage.trim() !== '') {
-          messageText = customMessage
+          const suggestedLate = calculateSuggestedLateFee(
+            room,
+            activePeriod,
+            config,
+            bill.total_amount - bill.late_fee
+          );
+          const customText = customMessage
             .replace(/\{meter_photo\}/g, '')
             .replace(/\{condo_name\}/g, condoName)
             .replace(/\{room_no\}/g, formatRoomNo(room.room_no))
-            .replace(/\{owner_name\}/g, room.owner_name || room.tenant_name || 'ท่านเจ้าของร่วม')
+            .replace(/\{owner_name\}/g, ownerName)
             .replace(/\{period\}/g, activePeriod)
             .replace(/\{water_units\}/g, String(bill.units_used))
             .replace(/\{water_amount\}/g, bill.water_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 }))
@@ -199,54 +332,46 @@ export async function POST(req: NextRequest) {
             .replace(/\{common_fee\}/g, bill.common_fee.toLocaleString('th-TH', { minimumFractionDigits: 2 }))
             .replace(/\{total_due\}/g, bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 }))
             .replace(/\{due_date\}/g, bill.due_date)
+            .replace(/\{days_late\}/g, String(suggestedLate.daysLate))
+            .replace(/\{bank_name\}/g, bankName)
+            .replace(/\{bank_account_no\}/g, bankAccountNo)
+            .replace(/\{bank_account_name\}/g, bankAccountName)
             .trim();
+          if (customText) {
+            lineMessages = [{ type: 'text', text: customText }];
+          }
         } else {
-          const extraLines: string[] = [];
-          if (bill.special_items_note && bill.special_items_note.includes('|')) {
-            bill.special_items_note.split('|').forEach((part) => {
-              if (part.trim()) extraLines.push(`• ${part.trim()}`);
-            });
-          } else if (bill.special_items !== 0) {
-            extraLines.push(
-              `• ${bill.special_items < 0 ? 'ส่วนลดพิเศษ / Special Discount' : 'รายการเพิ่มเติม / Extra Item'} (${bill.special_items_note || '-'}): ${
-                bill.special_items > 0 ? '+' : ''
-              }${bill.special_items.toLocaleString()} บ. (THB)`
-            );
-          }
-          if (bill.late_fee > 0) {
-            extraLines.push(`• เบี้ยปรับล่าช้า / Late Fee: +${bill.late_fee.toLocaleString()} บ. (THB)`);
-          }
-          if (bill.contribution_deducted > 0) {
-            extraLines.push(`• หักเครดิตสมทบทุน / Fund Credit: -${bill.contribution_deducted.toLocaleString()} บ. (THB)`);
-          }
-          if (bill.prepaid_deducted > 0) {
-            extraLines.push(`• หักเงินฝากล่วงหน้า / Prepaid Deposit: -${bill.prepaid_deducted.toLocaleString()} บ. (THB)`);
-          }
-          if (bill.outstanding_balance > 0) {
-            extraLines.push(`• ยอดค้างชำระยกมา / Arrears: +${bill.outstanding_balance.toLocaleString()} บ. (THB)`);
-          }
-
-          const ownerName = room.owner_name || room.tenant_name || 'ท่านเจ้าของร่วม / Resident';
-
-          messageText =
-            `🧾 แจ้งใบแจ้งหนี้ประจำรอบ ${activePeriod}\n` +
-            `Monthly Invoice - Period ${activePeriod}\n` +
-            `${condoName}\n` +
-            `ห้อง / Room: ${formatRoomNo(room.room_no)} (${ownerName})\n` +
-            `━━━━━━━━━━━━━━\n` +
-            `💧 มิเตอร์น้ำ / Water Meter: ${bill.prev_meter} ➔ ${bill.curr_meter} (${bill.units_used} Units)\n` +
-            `1. ค่าน้ำประปา / Water Supply (${bill.units_used} × ${bill.water_rate} บ.): ${bill.water_amount.toLocaleString()} บ.\n` +
-            `2. ค่าบำบัดน้ำเสีย / Wastewater (${bill.units_used} × ${bill.wastewater_rate} บ.): ${bill.wastewater_amount.toLocaleString()} บ.\n` +
-            `3. ค่าส่วนกลาง / Common Fee: ${bill.common_fee.toLocaleString()} บ.\n` +
-            (extraLines.length > 0 ? extraLines.join('\n') + '\n' : '') +
-            `━━━━━━━━━━━━━━\n` +
-            `💰 ยอดรวมที่ต้องชำระ / Total Due: ${bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท / THB\n` +
-            `📅 กำหนดชำระภายในวันที่ / Due Date: ${bill.due_date}\n\n` +
-            `🏦 ช่องทางโอนชำระ / Payment Transfer:\n` +
-            `${config.BANK_NAME || 'กสิกรไทย'} เลขบัญชี / A/C: ${config.BANK_ACCOUNT_NO || '-'}\n` +
-            `ชื่อบัญชี / A/C Name: ${config.BANK_ACCOUNT_NAME || condoName}\n\n` +
-            `เมื่อโอนชำระแล้ว รบกวนส่งรูปสลิปในแชตนี้ได้เลยครับ 🙏\nPlease attach transfer slip in this chat after payment.`;
+          const extraLines = buildExtraLines(bill);
+          const singleBubbles = parseConfigToBubbles(
+            config.LINE_BILL_SINGLE_PUSH,
+            DEFAULT_LINE_TEMPLATES.LINE_BILL_SINGLE_PUSH.defaultBubbles
+          );
+          lineMessages = buildLineMessagesFromBubbles(singleBubbles, {
+            period: activePeriod,
+            condo_name: condoName,
+            room_no: formatRoomNo(room.room_no),
+            owner_name: ownerName,
+            prev_meter: String(bill.prev_meter),
+            curr_meter: String(bill.curr_meter),
+            water_units: String(bill.units_used),
+            water_rate: String(bill.water_rate),
+            water_amount: bill.water_amount.toLocaleString(),
+            wastewater_rate: String(bill.wastewater_rate),
+            wastewater_amount: bill.wastewater_amount.toLocaleString(),
+            common_fee: bill.common_fee.toLocaleString(),
+            extra_items: extraLines.length > 0 ? extraLines.join('\n') + '\n' : '',
+            total_due: bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 }),
+            due_date: bill.due_date,
+            bank_name: bankName,
+            bank_account_no: bankAccountNo,
+            bank_account_name: bankAccountName,
+          });
         }
+      }
+
+      if (lineMessages.length === 0) {
+        failedCount += ownerRooms.length;
+        continue;
       }
 
       const res = await fetch('https://api.line.me/v2/bot/message/push', {
@@ -257,7 +382,7 @@ export async function POST(req: NextRequest) {
         },
         body: JSON.stringify({
           to: lineUserId,
-          messages: [{ type: 'text', text: messageText }],
+          messages: lineMessages.slice(0, 5),
         }),
       });
 
@@ -278,7 +403,10 @@ export async function POST(req: NextRequest) {
             log?.special_items_note || log?.note || '',
             Number(r.outstanding_balance) || 0,
             prevM,
-            log ? Number(log.late_fee) || 0 : 0
+            log ? Number(log.late_fee) || 0 : 0,
+            log && log.contribution_deducted !== undefined && log.contribution_deducted !== null
+              ? Number(log.contribution_deducted)
+              : 0
           );
 
           await supabase

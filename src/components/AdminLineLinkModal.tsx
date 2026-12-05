@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { Room } from '@/types/condo';
+import { Room, CondoConfig } from '@/types/condo';
 import { formatRoomNo } from '@/utils/billing';
+import { DEFAULT_LINE_TEMPLATES, renderTemplatePrimaryText } from '@/utils/lineTemplates';
 
 export interface LineRecentUser {
   line_user_id: string;
@@ -19,6 +20,7 @@ interface AdminLineLinkModalProps {
   user: LineRecentUser | null;
   availableUsers?: LineRecentUser[];
   rooms: Room[];
+  config?: Partial<CondoConfig>;
   preselectedRoomNo?: string;
   onClose: () => void;
   onLink: (
@@ -34,6 +36,7 @@ export function AdminLineLinkModal({
   user,
   availableUsers = [],
   rooms,
+  config,
   preselectedRoomNo = '',
   onClose,
   onLink,
@@ -78,21 +81,39 @@ export function AdminLineLinkModal({
     }
   }, [detectedRoomNo, preselectedRoomNo, selectedRoomNo]);
 
-  // Initialize custom welcome message
+  // Initialize custom welcome message from Studio template
   useEffect(() => {
     const rNo = selectedRoomNo ? formatRoomNo(selectedRoomNo) : '...';
     const name = targetRoom?.owner_name || currentUser?.display_name || 'ลูกบ้าน';
     setCustomMessage(
-      `🎉 ยินดีต้อนรับค่ะคุณ ${name}!\n\nแอดมินนิติคอนโดได้ดำเนินการผูกบัญชี LINE ของท่านเข้ากับห้อง "${rNo}" เรียบร้อยแล้วนะคะ ✅\n\n📌 จากนี้ไปท่านสามารถ:\n- ดูบิลค่าน้ำและค่าส่วนกลางผ่าน LINE ได้ทันที\n- รับการแจ้งเตือนยอดชำระประจำเดือน\n- ส่งสลิปโอนเงินผ่านห้องแชทนี้ได้เลยค่ะ 😊`
+      renderTemplatePrimaryText(
+        config?.LINE_ADMIN_LINK_WELCOME,
+        DEFAULT_LINE_TEMPLATES.LINE_ADMIN_LINK_WELCOME.defaultBubbles,
+        {
+          owner_name: name,
+          room_no: rNo,
+          condo_name: config?.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์ (674)',
+          admin_hours: '12.00 - 24.00 น.',
+        }
+      )
     );
-  }, [selectedRoomNo, targetRoom, currentUser]);
+  }, [selectedRoomNo, targetRoom, currentUser, config]);
 
   const applyPreset = (type: 'standard' | 'bill' | 'short') => {
     const rNo = selectedRoomNo ? formatRoomNo(selectedRoomNo) : '...';
     const name = targetRoom?.owner_name || currentUser?.display_name || 'ลูกบ้าน';
     if (type === 'standard') {
       setCustomMessage(
-        `🎉 ยินดีต้อนรับค่ะคุณ ${name}!\n\nแอดมินนิติคอนโดได้ดำเนินการผูกบัญชี LINE ของท่านเข้ากับห้อง "${rNo}" เรียบร้อยแล้วนะคะ ✅\n\n📌 จากนี้ไปท่านสามารถดูบิลค่าน้ำ ค่าส่วนกลาง และส่งสลิปโอนเงินผ่านห้องแชทนี้ได้ทันทีค่ะ 😊`
+        renderTemplatePrimaryText(
+          config?.LINE_ADMIN_LINK_WELCOME,
+          DEFAULT_LINE_TEMPLATES.LINE_ADMIN_LINK_WELCOME.defaultBubbles,
+          {
+            owner_name: name,
+            room_no: rNo,
+            condo_name: config?.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์ (674)',
+            admin_hours: '12.00 - 24.00 น.',
+          }
+        )
       );
     } else if (type === 'bill') {
       setCustomMessage(

@@ -6,6 +6,7 @@
 import React, { useState, useRef } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
 import { formatRoomNo, calculateBill, generateReceiptNo, getPrintableCustomItems } from '@/utils/billing';
+import { DEFAULT_LINE_TEMPLATES, renderTemplatePrimaryText } from '@/utils/lineTemplates';
 import { createClient } from '@/utils/supabase/client';
 import { toPng } from 'html-to-image';
 
@@ -126,7 +127,10 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
           log?.special_items_note || '',
           Number(targetRoom.outstanding_balance) || 0,
           prevM,
-          log ? Number(log.late_fee) || 0 : 0
+          log ? Number(log.late_fee) || 0 : 0,
+          log && log.contribution_deducted !== undefined && log.contribution_deducted !== null
+            ? Number(log.contribution_deducted)
+            : 0
         );
 
         const receiptNo = generateReceiptNo(bill.invoice_no, 1);
@@ -182,7 +186,25 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
           .eq('period', period)
           .eq('room_no', targetRoom.room_no);
 
-        // 5. Call LINE Push API
+        // 5. Call LINE Push API using Studio Receipt Caption Template
+        const paidDateStr = log?.paid_timestamp
+          ? new Date(log.paid_timestamp).toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' })
+          : new Date().toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' });
+        const receiptCaptionText = renderTemplatePrimaryText(
+          config.LINE_RECEIPT_CAPTION,
+          DEFAULT_LINE_TEMPLATES.LINE_RECEIPT_CAPTION.defaultBubbles,
+          {
+            condo_name: config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์ (674)',
+            room_no: formatRoomNo(targetRoom.room_no),
+            period,
+            receipt_no: receiptNo,
+            paid_amount: bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 }),
+            payment_date: paidDateStr,
+            payment_method: paidMethod,
+            partial_note: '',
+          }
+        );
+
         const pushRes = await fetch('/api/line/push', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -191,7 +213,7 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
             roomNo: targetRoom.room_no,
             imageUrl: publicReceiptUrl,
             period,
-            receiptText: `🧾 ใบเสร็จรับเงิน / Official Receipt\nห้อง / Room: ${formatRoomNo(targetRoom.room_no)} • เลขที่ / No: ${receiptNo}\nรอบบิล / Period: ${period} • ยอดชำระ / Amount: ${bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท / THB (${paidMethod})\nขอบพระคุณที่ชำระเงินตรงเวลาครับ / Thank you for your payment! 🙏`,
+            receiptText: receiptCaptionText,
           }),
         });
 
@@ -389,7 +411,10 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
                       log?.special_items_note || '',
                       Number(room.outstanding_balance) || 0,
                       log ? Number(log.prev_meter) : Number(room.latest_meter) || 0,
-                      log ? Number(log.late_fee) || 0 : 0
+                      log ? Number(log.late_fee) || 0 : 0,
+                      log && log.contribution_deducted !== undefined && log.contribution_deducted !== null
+                        ? Number(log.contribution_deducted)
+                        : 0
                     );
                     const isSelected = selectedRoomNos.includes(room.room_no);
                     const hasLine = !!room.line_user_id;

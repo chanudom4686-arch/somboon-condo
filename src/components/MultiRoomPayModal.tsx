@@ -94,7 +94,10 @@ export const MultiRoomPayModal: React.FC<MultiRoomPayModalProps> = ({
         log?.special_items_note || log?.note || '',
         Number(room.outstanding_balance) || 0,
         prevM,
-        lateFee
+        lateFee,
+        log && log.contribution_deducted !== undefined && log.contribution_deducted !== null
+          ? Number(log.contribution_deducted)
+          : 0
       );
       const isPaid = !!log?.is_paid;
       return { room, log, bill, isPaid };

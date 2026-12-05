@@ -298,7 +298,10 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
             finalSpecialNote,
             oOut,
             oprev,
-            oLate
+            oLate,
+            oLog && oLog.contribution_deducted !== undefined && oLog.contribution_deducted !== null
+              ? Number(oLog.contribution_deducted)
+              : 0
           );
 
           await supabase.from('meter_logs').upsert(

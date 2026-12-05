@@ -1,7 +1,7 @@
 'use client';
 
 // Main Application Page for Condo 674 Management System
-// Version 2.26 - Senior-friendly A4 printable reports (4 editions) with Color/B&W & Font Scale controls
+// Version 2.27 - Complete 21-Template LINE Studio Integration, Fixed Contribution Deduction & Webhook Hardening
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
@@ -18,6 +18,7 @@ import {
   getLogPaidAmount,
   getLogPaymentSummary,
 } from '@/utils/billing';
+import { DEFAULT_LINE_TEMPLATES, renderTemplatePrimaryText } from '@/utils/lineTemplates';
 import { generatePromptPayQRDataUrl } from '@/utils/promptpay';
 import { RoomDetailModal } from '@/components/RoomDetailModal';
 import { PrintBills4PerA4 } from '@/components/PrintBills4PerA4';
@@ -1002,9 +1003,20 @@ export default function AdminCondoApp() {
       // 3. Send welcome push message if enabled
       if (sendWelcomePush) {
         try {
-          const welcomeMsg = customMessage?.trim() || `🎉 ยินดีต้อนรับค่ะคุณ ${targetUser.display_name || ''}!\n\nแอดมินนิติคอนโดได้ดำเนินการผูกบัญชี LINE ของท่านเข้ากับห้อง "${formatRoomNo(targetRoomNo)}" เรียบร้อยแล้วค่ะ ✅\n\n📌 จากนี้ไปท่านสามารถ:\n- ดูบิลค่าน้ำและค่าส่วนกลางผ่าน LINE ได้ทันที\n- รับการแจ้งเตือนยอดชำระประจำเดือน\n- ส่งสลิปโอนเงินผ่านห้องแชทนี้ได้เลยค่ะ\n\n(หากต้องการสอบถามเพิ่มเติม พิมพ์ข้อความทิ้งไว้ได้เลยนะคะ ทางนิติจะรีบตอบกลับค่ะ)`;
+          const welcomeMsg =
+            customMessage?.trim() ||
+            renderTemplatePrimaryText(
+              config.LINE_ADMIN_LINK_WELCOME,
+              DEFAULT_LINE_TEMPLATES.LINE_ADMIN_LINK_WELCOME.defaultBubbles,
+              {
+                owner_name: targetUser.display_name || 'ลูกบ้าน',
+                room_no: formatRoomNo(targetRoomNo),
+                condo_name: config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์ (674)',
+                admin_hours: '12.00 - 24.00 น.',
+              }
+            );
 
-          await fetch('/api/line/push', {
+          const pushRes = await fetch('/api/line/push', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1012,6 +1024,10 @@ export default function AdminCondoApp() {
               messages: [{ type: 'text', text: welcomeMsg }],
             }),
           });
+          if (!pushRes.ok) {
+            const errJson = await pushRes.json().catch(() => ({}));
+            console.warn('Welcome push response error:', errJson);
+          }
         } catch (pushErr) {
           console.warn('Welcome push notification notice:', pushErr);
         }
@@ -1373,7 +1389,7 @@ export default function AdminCondoApp() {
               <h1 className="text-sm font-bold text-slate-100 flex items-center gap-2">
                 <span>{config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์'}</span>
                 <span className="text-[10px] bg-slate-800 text-sky-300 px-2 py-0.5 rounded-full font-mono border border-slate-700">
-                  ระบบบริหารนิติบุคคล v2.26
+                  ระบบบริหารนิติบุคคล v2.27
                 </span>
               </h1>
               <p className="text-[11px] text-slate-400">
@@ -2016,7 +2032,16 @@ export default function AdminCondoApp() {
                     <button
                       type="button"
                       disabled={selectedRooms.length === 0 || isPushingLine}
-                      onClick={() => setPushCustomModalOpen(true)}
+                      onClick={() => {
+                        setCustomPushText(
+                          renderTemplatePrimaryText(
+                            config.LINE_CUSTOM_NOTICE_DEFAULT,
+                            DEFAULT_LINE_TEMPLATES.LINE_CUSTOM_NOTICE_DEFAULT.defaultBubbles,
+                            {}
+                          )
+                        );
+                        setPushCustomModalOpen(true);
+                      }}
                       className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white font-bold rounded-xl disabled:opacity-40"
                     >
                       🔔 ส่งข้อความแจ้งเตือนที่เลือก ({selectedRooms.length})
@@ -3499,7 +3524,7 @@ export default function AdminCondoApp() {
                     >
                       <span>💬 ส่วนที่ 3: จัดการข้อความในระบบ (Studio)</span>
                       <span className="px-2 py-0.5 bg-purple-100 text-purple-700 rounded-full text-[10px] font-bold">
-                        18 ข้อความระบบ • รูปภาพ • ไฟล์ PDF
+                        {Object.keys(DEFAULT_LINE_TEMPLATES).length} ข้อความระบบ • รูปภาพ • ไฟล์ PDF
                       </span>
                     </button>
                   </div>
@@ -4449,7 +4474,7 @@ export default function AdminCondoApp() {
               <div className="max-w-2xl mx-auto bg-white p-5 rounded-2xl shadow-sm border border-slate-200 space-y-4 text-xs">
                 <div className="border-b pb-3 flex items-center justify-between">
                   <div>
-                    <h2 className="font-bold text-slate-800 text-base">ตั้งค่าระบบคอนโด 674 (v2.26)</h2>
+                    <h2 className="font-bold text-slate-800 text-base">ตั้งค่าระบบคอนโด 674 (v2.27)</h2>
                     <p className="text-slate-500">ปรับเปลี่ยนอัตราค่าน้ำ ค่าส่วนกลาง บัญชีธนาคาร LINE OA และรอบบิล</p>
                   </div>
                   <button
@@ -4872,14 +4897,47 @@ export default function AdminCondoApp() {
               </button>
             </div>
             <div className="p-4 space-y-3 text-xs">
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCustomPushText(
+                      renderTemplatePrimaryText(
+                        config.LINE_CUSTOM_NOTICE_DEFAULT,
+                        DEFAULT_LINE_TEMPLATES.LINE_CUSTOM_NOTICE_DEFAULT.defaultBubbles,
+                        {}
+                      )
+                    )
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold transition"
+                >
+                  🔔 แม่แบบประกาศด่วน (Studio)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCustomPushText(
+                      renderTemplatePrimaryText(
+                        config.LINE_BILL_OVERDUE_REMINDER,
+                        DEFAULT_LINE_TEMPLATES.LINE_BILL_OVERDUE_REMINDER.defaultBubbles,
+                        {}
+                      )
+                    )
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-900 border border-rose-300 font-bold transition"
+                >
+                  ⏳ แม่แบบเตือนค้างชำระ (Studio)
+                </button>
+              </div>
               <p className="text-slate-600">
                 สามารถปรับแต่งข้อความแจ้งเตือนได้ตามต้องการ (รองรับตัวแปร <code className="bg-slate-100 px-1 rounded">{'{room_no}'}</code>,{' '}
                 <code className="bg-slate-100 px-1 rounded">{'{total_due}'}</code>,{' '}
                 <code className="bg-slate-100 px-1 rounded">{'{period}'}</code>,{' '}
-                <code className="bg-slate-100 px-1 rounded">{'{due_date}'}</code>)
+                <code className="bg-slate-100 px-1 rounded">{'{due_date}'}</code>,{' '}
+                <code className="bg-slate-100 px-1 rounded">{'{days_late}'}</code>)
               </p>
               <textarea
-                rows={5}
+                rows={7}
                 value={customPushText}
                 onChange={(e) => setCustomPushText(e.target.value)}
                 className="w-full border rounded-xl p-2.5 font-sans"
@@ -5352,6 +5410,7 @@ export default function AdminCondoApp() {
           user={linkingUser}
           availableUsers={recentLineUsers}
           rooms={rooms}
+          config={config}
           preselectedRoomNo={preselectedRoomForLink}
           onClose={() => {
             setLinkingUser(null);

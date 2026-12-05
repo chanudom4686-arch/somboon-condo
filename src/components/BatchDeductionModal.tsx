@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
 import { createClient } from '@/utils/supabase/client';
-import { formatRoomNo, calculateBill } from '@/utils/billing';
+import { formatRoomNo, calculateBill, getCommonFeeForRoom } from '@/utils/billing';
 
 interface BatchDeductionModalProps {
   selectedRoomNos: string[];
@@ -75,11 +75,11 @@ export const BatchDeductionModal: React.FC<BatchDeductionModalProps> = ({
           targetDeduction = 0;
         } else if (deductionMode === 'full') {
           // Full common fee, capped by available fund
-          const commonFee = room.room_type === 'ห้องใหญ่' ? 500 : (room.room_type?.includes('ห้องคู่') ? 600 : 300);
+          const commonFee = getCommonFeeForRoom(room, config);
           targetDeduction = Math.min(commonFee, fundBefore);
         } else if (deductionMode === 'custom') {
           const customAmt = Math.max(0, parseFloat(customAmountStr) || 0);
-          const commonFee = room.room_type === 'ห้องใหญ่' ? 500 : (room.room_type?.includes('ห้องคู่') ? 600 : 300);
+          const commonFee = getCommonFeeForRoom(room, config);
           targetDeduction = Math.min(commonFee, Math.min(fundBefore, customAmt));
         }
 

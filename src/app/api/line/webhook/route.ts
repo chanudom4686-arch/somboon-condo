@@ -1,13 +1,13 @@
 // LINE OA Webhook Handler with Multi-Room Comma-Separated 3-Step Registration (e.g. "001,002"),
 // Multi-Room Bill/Receipt/Statement Support, Bilingual (TH/EN) Commands, Follow Event Welcome,
 // and Admin Working Hours (12.00 - 24.00) — Text-only (No meter photo sent to residents)
-// Version 2.17 - Auto-reply Master Switch, Smart Exact Matching, and Bilingual Multi-room Bill
+// Version 2.27 - Studio-First Routing for Info Commands, Multi-Room Bill Studio Template, Partial Payment Replies & Enforced Signature Verification
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import { cookies } from 'next/headers';
 import crypto from 'crypto';
-import { formatRoomNo, calculateBill, resolveRoomNo } from '@/utils/billing';
+import { formatRoomNo, calculateBill, resolveRoomNo, getLogPaymentSummary } from '@/utils/billing';
 import {
   parseConfigToBubbles,
   buildLineMessagesFromBubbles,
@@ -195,10 +195,9 @@ export async function POST(req: NextRequest) {
     const currentPeriod = config.CURRENT_BILLING_PERIOD || '2026-11';
     const dueDay = config.BILL_DUE_DAY || '5';
 
-    if (channelSecret && signature) {
-      const isValid = verifySignature(rawBody, channelSecret, signature);
-      if (!isValid) {
-        console.warn('Invalid LINE signature');
+    if (channelSecret) {
+      if (!signature || !verifySignature(rawBody, channelSecret, signature)) {
+        console.warn('Missing or invalid LINE signature');
         return NextResponse.json({ message: 'Invalid signature' }, { status: 401 });
       }
     }
@@ -919,6 +918,62 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
             fundSummaryText = `• ยอดเงินระดมทุนสะสมทั้งหมด (Total Fund): ${totalFundIn.toLocaleString()} บาท\n• นำไปใช้ปรับปรุง/ซ่อมบำรุงแล้ว (Used): ${totalFundOut.toLocaleString()} บาท\n• ยอดคงเหลือปัจจุบัน (Remaining): ${(totalFundIn - totalFundOut).toLocaleString()} บาท\n\nรายการนำไปใช้ล่าสุด (Recent Expenses):\n${expenseItems || '  - ยังไม่มีรายการเบิกจ่าย / None'}`;
           }
 
+          // Studio-First Primary Routing for Menu, Bank Info, Contact Admin, and Fund Info
+          const ruleKwLower = (matchedRule.keyword || '').toLowerCase();
+          let studioPrimaryKey: string | null = null;
+          if (
+            mode === 'system_fund' ||
+            ruleKwLower.includes('เงินระดมทุน') ||
+            ruleKwLower.includes('กองทุน') ||
+            ruleKwLower.includes('fund')
+          ) {
+            studioPrimaryKey = 'LINE_FUND_INFO';
+          } else if (
+            mode === 'custom_text' &&
+            (ruleKwLower.includes('เมนู') ||
+              ruleKwLower.includes('menu') ||
+              ruleKwLower.includes('help') ||
+              ruleKwLower.includes('ช่วยเหลือ'))
+          ) {
+            studioPrimaryKey = 'LINE_MENU_HELP';
+          } else if (
+            mode === 'custom_text' &&
+            (ruleKwLower.includes('เลขบัญชี') ||
+              ruleKwLower.includes('bank') ||
+              ruleKwLower.includes('โอนเงิน') ||
+              ruleKwLower.includes('พร้อมเพย์'))
+          ) {
+            studioPrimaryKey = 'LINE_BANK_INFO';
+          } else if (
+            mode === 'custom_text' &&
+            (ruleKwLower.includes('ติดต่อ') ||
+              ruleKwLower.includes('contact') ||
+              ruleKwLower.includes('admin') ||
+              ruleKwLower.includes('แอดมิน'))
+          ) {
+            studioPrimaryKey = 'LINE_CONTACT_ADMIN';
+          }
+
+          if (studioPrimaryKey && DEFAULT_LINE_TEMPLATES[studioPrimaryKey]) {
+            const studioBubbles = parseConfigToBubbles(
+              config[studioPrimaryKey],
+              DEFAULT_LINE_TEMPLATES[studioPrimaryKey].defaultBubbles
+            );
+            const studioMessages = buildLineMessagesFromBubbles(studioBubbles, {
+              condo_name: condoName,
+              admin_hours: '12.00 - 24.00 น.',
+              bank_name: config.BANK_NAME || 'กสิกรไทย',
+              bank_account_no: config.BANK_ACCOUNT_NO || '-',
+              bank_account_name: config.BANK_ACCOUNT_NAME || condoName,
+              bank_info: bankInfoText,
+              fund_summary: fundSummaryText,
+            });
+            if (studioMessages.length > 0) {
+              await replyLineMessage(replyToken, studioMessages, accessToken);
+              continue;
+            }
+          }
+
           let buildingFinanceText = '';
           if (mode === 'system_finance' || matchedRule.reply_text.includes('{building_finance}')) {
             const { data: allTxs } = await supabase
@@ -1002,7 +1057,10 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                 logData?.special_items_note || logData?.note || '',
                 Number(targetRoom.outstanding_balance) || 0,
                 pMeter,
-                logData ? Number(logData.late_fee) || 0 : 0
+                logData ? Number(logData.late_fee) || 0 : 0,
+                logData && logData.contribution_deducted !== undefined && logData.contribution_deducted !== null
+                  ? Number(logData.contribution_deducted)
+                  : 0
               );
 
               prevMeter = bill.prev_meter;
@@ -1044,13 +1102,21 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
               totalDueNum = bill.total_amount;
               consolidatedTotalAmount += bill.total_amount;
 
-              paymentStatus = logData?.is_paid
-                ? `✅ ชำระแล้ว / Paid (${
-                    logData.paid_timestamp
-                      ? new Date(logData.paid_timestamp).toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' })
-                      : 'เรียบร้อย'
-                  })`
-                : `⏳ รอชำระ / Unpaid (ครบกำหนดวันที่ / Due: ${dueDay})`;
+              const paySummary = getLogPaymentSummary(logData, bill.total_amount);
+              paymentStatus =
+                paySummary.status === 'paid'
+                  ? `✅ ชำระแล้ว / Paid (${
+                      logData?.paid_timestamp
+                        ? new Date(logData.paid_timestamp).toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' })
+                        : 'เรียบร้อย'
+                    })`
+                  : paySummary.status === 'partial'
+                  ? `🟡 ชำระบางส่วน / Partial (จ่ายแล้ว ${paySummary.paidAmount.toLocaleString('th-TH', {
+                      minimumFractionDigits: 2,
+                    })} บ. • คงเหลือ ${paySummary.remainingAmount.toLocaleString('th-TH', {
+                      minimumFractionDigits: 2,
+                    })} บ.)`
+                  : `⏳ รอชำระ / Unpaid (ครบกำหนดวันที่ / Due: ${dueDay})`;
 
               multiRoomList.push({
                 roomNo: formatRoomNo(targetRoom.room_no),
@@ -1074,9 +1140,14 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                     const paidDate = h.paid_timestamp
                       ? new Date(h.paid_timestamp).toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' })
                       : '-';
-                    return `• รอบ ${h.period}: ${Number(h.total_amount).toLocaleString()} บ. — ${
-                      h.is_paid ? `✅ ชำระแล้ว/Paid (${paidDate})` : '⏳ ค้างชำระ/Unpaid'
-                    }`;
+                    const ps = getLogPaymentSummary(h, Number(h.total_amount) || 0);
+                    const statusLabel =
+                      ps.status === 'paid'
+                        ? `✅ ชำระแล้ว/Paid (${paidDate})`
+                        : ps.status === 'partial'
+                        ? `🟡 ชำระบางส่วน (${ps.paidAmount.toLocaleString()} / ${Number(h.total_amount).toLocaleString()} บ. ค้าง ${ps.remainingAmount.toLocaleString()} บ.)`
+                        : '⏳ ค้างชำระ/Unpaid';
+                    return `• รอบ ${h.period}: ${Number(h.total_amount).toLocaleString()} บ. — ${statusLabel}`;
                   })
                   .join('\n');
               }
@@ -1141,6 +1212,7 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
               : [matchedRule.reply_text || ''];
 
           const renderedTexts: string[] = [];
+          const extraStudioMediaBubbles: any[] = [];
 
           if (!isPerRoomMode) {
             // General rules (custom_text, system_fund, system_finance)
@@ -1158,7 +1230,6 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
             }
           } else {
             // Multiple linked rooms (e.g. 2 or more rooms)
-            // Use the exact unified format that admin sends (User requested: "ผมชอบชุดที่แอดมินส่งไปให้ครับ")
             if (mode === 'system_bill' || matchedRule.keyword.includes('บิล') || matchedRule.keyword.includes('bill')) {
               const roomBlocks: string[] = [];
 
@@ -1176,25 +1247,35 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                 roomBlocks.push(lines.join('\n'));
               }
 
-              const multiRoomUnifiedBill =
-                `🧾 แจ้งใบแจ้งหนี้รวม ${roomCalculations.length} ห้องชุด ประจำรอบ ${currentPeriod}\n` +
-                `Consolidated Invoice for ${roomCalculations.length} Rooms - Period ${currentPeriod}\n` +
-                `${condoName}\n` +
-                `ผู้รับ / Resident: ${consolidatedOwnerName}\n` +
-                `━━━━━━━━━━━━━━\n` +
-                roomBlocks.join('\n\n') + '\n' +
-                `━━━━━━━━━━━━━━\n` +
-                `💰 ยอดรวมทุกห้องที่ต้องชำระ / Total Amount Due: ${consolidatedTotalAmount.toLocaleString('th-TH', {
+              const multiRoomStudioBubbles = parseConfigToBubbles(
+                config.LINE_BILL_MULTI_ROOM,
+                DEFAULT_LINE_TEMPLATES.LINE_BILL_MULTI_ROOM.defaultBubbles
+              );
+              const multiRoomMessages = buildLineMessagesFromBubbles(multiRoomStudioBubbles, {
+                room_count: String(roomCalculations.length),
+                period: currentPeriod,
+                condo_name: condoName,
+                owner_name: consolidatedOwnerName,
+                room_blocks: roomBlocks.join('\n\n'),
+                total_all_rooms: consolidatedTotalAmount.toLocaleString('th-TH', {
                   minimumFractionDigits: 2,
-                })} บาท / THB\n` +
-                `📅 กำหนดชำระภายในวันที่ / Due Date: ${dueDay}\n\n` +
-                `🏦 ช่องทางโอนชำระ / Payment Transfer:\n` +
-                `${bankInfoText}\n\n` +
-                `เมื่อโอนชำระแล้ว รบกวนส่งรูปสลิปในแชตนี้ได้เลยครับ 🙏\nPlease attach transfer slip in this chat after payment.`;
+                }),
+                due_date: dueDay,
+                bank_name: config.BANK_NAME || 'กสิกรไทย',
+                bank_account_no: config.BANK_ACCOUNT_NO || '-',
+                bank_account_name: config.BANK_ACCOUNT_NAME || condoName,
+                bank_info: bankInfoText,
+              });
 
-              renderedTexts.push(multiRoomUnifiedBill);
+              for (const m of multiRoomMessages) {
+                if (m.type === 'text' && m.text) {
+                  renderedTexts.push(m.text);
+                } else {
+                  extraStudioMediaBubbles.push(m);
+                }
+              }
 
-              // If rule has Bubble 2 (e.g. late payment policy / terms), send it as the 2nd balloon!
+              // If rule has Bubble 2 (e.g. late payment policy / terms), send it as the next balloon!
               if (ruleBubblesRaw.length > 1) {
                 for (let i = 1; i < ruleBubblesRaw.length; i++) {
                   const b2 = renderSingleTemplate(ruleBubblesRaw[i], roomCalculations[0]);
@@ -1275,6 +1356,12 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
               if (lastItem && lastItem.trim()) {
                 replyBubbles.push({ type: 'text', text: lastItem });
               }
+            }
+          }
+
+          for (const extraMedia of extraStudioMediaBubbles) {
+            if (replyBubbles.length < 5) {
+              replyBubbles.push(extraMedia);
             }
           }
 
