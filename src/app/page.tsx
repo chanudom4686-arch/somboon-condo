@@ -1,7 +1,7 @@
 'use client';
 
 // Main Application Page for Condo 674 Management System
-// Version 2.20 - Enhanced Multi-Room Billing View, Live Bilingual Preview Modal, 1-Click Copy & Direct Push
+// Version 2.25 - Partial payment tracking, cash/transfer breakdown, and auto-clean on payment cancel
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
@@ -14,6 +14,9 @@ import {
   getCommonFeeForRoom,
   resolveRoomNo,
   getLineRoomPrefix,
+  getTransactionBillingPeriod,
+  getLogPaidAmount,
+  getLogPaymentSummary,
 } from '@/utils/billing';
 import { generatePromptPayQRDataUrl } from '@/utils/promptpay';
 import { RoomDetailModal } from '@/components/RoomDetailModal';
@@ -86,7 +89,7 @@ export default function AdminCondoApp() {
   const [searchQuery, setSearchQuery] = useState('');
   const [txStatusFilter, setTxStatusFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
   const [auditFilter, setAuditFilter] = useState<'all' | 'has_photo' | 'unverified' | 'verified' | 'anomaly' | 'unread'>('all');
-  const [paymentFilter, setPaymentFilter] = useState<'all' | 'unpaid' | 'overdue' | 'paid' | 'receipt_unsent' | 'receipt_sent' | 'late_paid' | 'line_notified' | 'phone_called' | 'multi_room'>('all');
+  const [paymentFilter, setPaymentFilter] = useState<'all' | 'unpaid' | 'partial' | 'overdue' | 'paid' | 'receipt_unsent' | 'receipt_sent' | 'late_paid' | 'line_notified' | 'phone_called' | 'multi_room'>('all');
   const [roomsViewMode, setRoomsViewMode] = useState<'individual' | 'by_owner'>('individual');
   const [billingViewMode, setBillingViewMode] = useState<'individual' | 'by_owner'>('individual');
   const [consolidatedPreviewOwner, setConsolidatedPreviewOwner] = useState<{
@@ -240,7 +243,7 @@ export default function AdminCondoApp() {
         .from('transactions')
         .select('*')
         .order('tx_date', { ascending: false })
-        .limit(200);
+        .limit(5000);
       if (txData) setTransactions(txData);
 
       const { data: rulesData } = await supabase
@@ -489,7 +492,9 @@ export default function AdminCondoApp() {
       } else if (activeTab === 'payments') {
         const isReceiptSent =
           log?.followup_status === 'receipt_sent' || (!!log?.slip_url && log.slip_url.includes('receipt'));
-        if (paymentFilter === 'unpaid') matchesTabFilter = !log?.is_paid;
+        const paidAmt = getLogPaidAmount(log);
+        if (paymentFilter === 'unpaid') matchesTabFilter = !log?.is_paid && paidAmt === 0;
+        else if (paymentFilter === 'partial') matchesTabFilter = !log?.is_paid && paidAmt > 0;
         else if (paymentFilter === 'overdue') matchesTabFilter = isRoomOverdue(log);
         else if (paymentFilter === 'paid') matchesTabFilter = !!log?.is_paid;
         else if (paymentFilter === 'receipt_unsent') matchesTabFilter = !!log?.is_paid && !isReceiptSent;
@@ -568,6 +573,11 @@ export default function AdminCondoApp() {
     () => rooms.filter((r) => !!logMap[r.room_no]?.is_paid).length,
     [rooms, logMap]
   );
+  const partialPaidRoomsCount = useMemo(
+    () =>
+      rooms.filter((r) => !logMap[r.room_no]?.is_paid && getLogPaidAmount(logMap[r.room_no]) > 0).length,
+    [rooms, logMap]
+  );
   const receiptSentCount = useMemo(
     () =>
       rooms.filter(
@@ -592,10 +602,32 @@ export default function AdminCondoApp() {
   );
 
   const totalCollected = useMemo(() => {
-    return rooms
-      .filter((r) => !!logMap[r.room_no]?.is_paid)
-      .reduce((sum, r) => sum + (Number(logMap[r.room_no]?.total_amount) || 0), 0);
+    return rooms.reduce((sum, r) => sum + getLogPaidAmount(logMap[r.room_no]), 0);
   }, [rooms, logMap]);
+
+  const paymentMethodBreakdown = useMemo(() => {
+    const periodBillIncome = transactions.filter(
+      (tx) =>
+        (tx.type === 'income' || tx.type === 'รายรับ') &&
+        getTransactionBillingPeriod(tx) === period &&
+        tx.fund_type !== 'maintenance_fund'
+    );
+    let cashTotal = 0;
+    let cashCount = 0;
+    let transferTotal = 0;
+    let transferCount = 0;
+    periodBillIncome.forEach((tx) => {
+      const amt = Number(tx.amount) || 0;
+      if (tx.payment_method === 'เงินสด' || tx.payment_method === 'cash') {
+        cashTotal += amt;
+        cashCount += 1;
+      } else {
+        transferTotal += amt;
+        transferCount += 1;
+      }
+    });
+    return { cashTotal, cashCount, transferTotal, transferCount };
+  }, [transactions, period]);
 
   const totalContributionFund = useMemo(() => {
     return rooms.reduce((sum, r) => sum + (Number(r.contribution_credit) || 0), 0);
@@ -875,15 +907,25 @@ export default function AdminCondoApp() {
     const log = logMap[room.room_no];
     if (!log) return;
     const ok = window.confirm(
-      `ยืนยันการยกเลิกสถานะ "ชำระแล้ว" ของห้อง ${formatRoomNo(room.room_no)} (รอบบิล ${period}) เพื่อกลับไปเป็นสถานะ "รอชำระ" ใช่หรือไม่?`
+      `ยืนยันการยกเลิกสถานะการชำระของห้อง ${formatRoomNo(room.room_no)} (รอบบิล ${period}) เพื่อกลับไปเป็นสถานะ "รอชำระ" และลบรายการรับชำระในบัญชีรอบนี้ใช่หรือไม่?`
     );
     if (!ok) return;
 
     try {
       await supabase
         .from('meter_logs')
-        .update({ is_paid: false, is_late_payment: false, paid_type: null, paid_timestamp: null })
+        .update({ is_paid: false, paid_amount: 0, is_late_payment: false, paid_type: null, paid_timestamp: null })
         .eq('id', log.id);
+
+      const { error: delTxErr } = await supabase
+        .from('transactions')
+        .delete()
+        .eq('type', 'income')
+        .eq('room_no', room.room_no)
+        .eq('category', 'รับชำระบิลค่าน้ำและค่าส่วนกลาง')
+        .eq('billing_period', period);
+      if (delTxErr) console.error('Cancel payment tx delete error:', delTxErr);
+
       await fetchData(period);
     } catch (err: any) {
       alert('ยกเลิกการชำระไม่สำเร็จ: ' + err.message);
@@ -1331,7 +1373,7 @@ export default function AdminCondoApp() {
               <h1 className="text-sm font-bold text-slate-100 flex items-center gap-2">
                 <span>{config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์'}</span>
                 <span className="text-[10px] bg-slate-800 text-sky-300 px-2 py-0.5 rounded-full font-mono border border-slate-700">
-                  ระบบบริหารนิติบุคคล v2.23
+                  ระบบบริหารนิติบุคคล v2.25
                 </span>
               </h1>
               <p className="text-[11px] text-slate-400">
@@ -2552,13 +2594,18 @@ export default function AdminCondoApp() {
                     <div className="text-xl font-bold text-emerald-700 font-mono">
                       {paidRoomsCount} / {rooms.length} ห้อง
                     </div>
-                    <div className="flex gap-3 text-[11px] mt-1">
+                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] mt-1">
                       <span className="text-emerald-700">
                         ✅ ตามกำหนด: <b>{paidRoomsCount - latePaidRoomsCount}</b> ห้อง
                       </span>
                       <span className="text-amber-700">
                         ⏰ ชำระล่าช้า: <b>{latePaidRoomsCount}</b> ห้อง
                       </span>
+                      {partialPaidRoomsCount > 0 && (
+                        <span className="text-orange-700">
+                          🟡 ชำระบางส่วน: <b>{partialPaidRoomsCount}</b> ห้อง
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -2566,6 +2613,14 @@ export default function AdminCondoApp() {
                     <span className="text-slate-500 font-bold block mb-1">ยอดเงินที่รับชำระแล้ว</span>
                     <div className="text-xl font-bold text-blue-700 font-mono">
                       {totalCollected.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท
+                    </div>
+                    <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] mt-1 font-mono">
+                      <span className="text-emerald-700 font-semibold">
+                        💵 เงินสด: {paymentMethodBreakdown.cashTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ. ({paymentMethodBreakdown.cashCount})
+                      </span>
+                      <span className="text-sky-700 font-semibold">
+                        🏦 โอนเงิน: {paymentMethodBreakdown.transferTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ. ({paymentMethodBreakdown.transferCount})
+                      </span>
                     </div>
                     <span className="text-[11px] text-slate-500 mt-1 block">
                       จากยอดเรียกเก็บทั้งหมด {billingSummary.totalBilled.toLocaleString()} บาท
@@ -2630,7 +2685,8 @@ export default function AdminCondoApp() {
                 <div className="bg-white p-3 rounded-2xl border border-slate-200 flex flex-wrap gap-1.5 text-xs">
                   {[
                     { id: 'all', label: `ทั้งหมด (${rooms.length})` },
-                    { id: 'unpaid', label: `⏳ ยังไม่ชำระ (${rooms.length - paidRoomsCount})` },
+                    { id: 'unpaid', label: `⏳ ยังไม่ชำระ (${rooms.length - paidRoomsCount - partialPaidRoomsCount})` },
+                    { id: 'partial', label: `🟡 ชำระบางส่วน (${partialPaidRoomsCount})` },
                     { id: 'overdue', label: `🚨 ค้างชำระ (${overdueRoomsCount})` },
                     { id: 'paid', label: `✅ ชำระแล้วทั้งหมด (${paidRoomsCount})` },
                     { id: 'receipt_unsent', label: `⚠️ ชำระแล้ว - ยังไม่ส่งใบเสร็จ (${receiptUnsentCount})` },
@@ -2666,6 +2722,8 @@ export default function AdminCondoApp() {
                     const hasReceiptSent =
                       log?.followup_status === 'receipt_sent' || (!!log?.slip_url && log.slip_url.includes('receipt'));
                     const dueAmt = bill ? bill.total_amount : Number(room.outstanding_balance) || 0;
+                    const paySummary = getLogPaymentSummary(log, dueAmt);
+                    const isPartial = paySummary.status === 'partial';
                     const fStatus = log?.followup_status || 'none';
 
                     return (
@@ -2676,6 +2734,8 @@ export default function AdminCondoApp() {
                             ? isLate
                               ? 'border-amber-300 bg-amber-50/10'
                               : 'border-emerald-300 bg-emerald-50/10'
+                            : isPartial
+                            ? 'border-orange-400 bg-orange-50/20'
                             : overdue
                             ? 'border-red-300 bg-red-50/10'
                             : 'border-slate-200'
@@ -2701,6 +2761,10 @@ export default function AdminCondoApp() {
                               >
                                 {isLate ? '⏰ ชำระแล้ว (ล่าช้า)' : '✅ ชำระแล้ว'}
                               </span>
+                            ) : isPartial ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-orange-100 text-orange-800 border border-orange-300">
+                                🟡 ชำระบางส่วน
+                              </span>
                             ) : overdue ? (
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-300">
                                 🚨 ค้างชำระ
@@ -2723,6 +2787,22 @@ export default function AdminCondoApp() {
                                 {dueAmt.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
                               </span>
                             </div>
+                            {isPartial && (
+                              <div className="pt-1 border-t border-orange-200 space-y-0.5 text-[11px]">
+                                <div className="flex justify-between text-emerald-700 font-medium">
+                                  <span>ชำระแล้ว:</span>
+                                  <span className="font-mono font-bold">
+                                    {paySummary.paidAmount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                                  </span>
+                                </div>
+                                <div className="flex justify-between text-rose-700 font-bold">
+                                  <span>คงเหลือค้างชำระ:</span>
+                                  <span className="font-mono">
+                                    {paySummary.remainingAmount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                                  </span>
+                                </div>
+                              </div>
+                            )}
                           </div>
 
                           {!isPaid && (
@@ -2790,9 +2870,15 @@ export default function AdminCondoApp() {
                               <button
                                 type="button"
                                 onClick={() => setPaymentRoom(room)}
-                                className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs"
+                                className={`flex-1 py-2 text-white font-bold rounded-xl text-xs shadow-xs ${
+                                  isPartial
+                                    ? 'bg-orange-600 hover:bg-orange-700'
+                                    : 'bg-emerald-600 hover:bg-emerald-700'
+                                }`}
                               >
-                                💵 บันทึกรับชำระ & ออกใบเสร็จ
+                                {isPartial
+                                  ? `💰 รับชำระส่วนที่เหลือ (${paySummary.remainingAmount.toLocaleString()} บ.)`
+                                  : '💵 บันทึกรับชำระ & ออกใบเสร็จ'}
                               </button>
                               <button
                                 type="button"
@@ -2802,6 +2888,16 @@ export default function AdminCondoApp() {
                               >
                                 ✏️
                               </button>
+                              {isPartial && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCancelPayment(room)}
+                                  className="px-2.5 py-2 bg-slate-100 hover:bg-red-100 text-slate-600 hover:text-red-700 font-bold rounded-xl text-xs"
+                                  title="ยกเลิกยอดชำระบางส่วน (กลับเป็นรอชำระ)"
+                                >
+                                  ↩️
+                                </button>
+                              )}
                             </>
                           ) : (
                             <div className="w-full space-y-1.5">
@@ -3233,7 +3329,7 @@ export default function AdminCondoApp() {
                         </button>
                       </div>
                     </div>
-                    <span className="text-[11px] text-slate-500">แสดง 200 รายการล่าสุด</span>
+                    <span className="text-[11px] text-slate-500">แสดงทั้งหมด {transactions.length.toLocaleString()} รายการ</span>
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-xs">
@@ -3261,11 +3357,14 @@ export default function AdminCondoApp() {
                             <tr key={tx.id} className="hover:bg-slate-50">
                               <td className="py-2 px-3 text-slate-500">
                                 <div>{tx.tx_date}</div>
-                                {tx.billing_period && (
-                                  <div className="text-[10px] text-sky-600 font-mono font-bold">
-                                    งวด {tx.billing_period}
-                                  </div>
-                                )}
+                                {(() => {
+                                  const txPeriod = getTransactionBillingPeriod(tx);
+                                  return txPeriod ? (
+                                    <div className="text-[10px] text-sky-600 font-mono font-bold">
+                                      งวด {txPeriod}
+                                    </div>
+                                  ) : null;
+                                })()}
                               </td>
                               <td className="py-2 px-3">
                                 <span
@@ -4350,7 +4449,7 @@ export default function AdminCondoApp() {
               <div className="max-w-2xl mx-auto bg-white p-5 rounded-2xl shadow-sm border border-slate-200 space-y-4 text-xs">
                 <div className="border-b pb-3 flex items-center justify-between">
                   <div>
-                    <h2 className="font-bold text-slate-800 text-base">ตั้งค่าระบบคอนโด 674 (v2.23)</h2>
+                    <h2 className="font-bold text-slate-800 text-base">ตั้งค่าระบบคอนโด 674 (v2.25)</h2>
                     <p className="text-slate-500">ปรับเปลี่ยนอัตราค่าน้ำ ค่าส่วนกลาง บัญชีธนาคาร LINE OA และรอบบิล</p>
                   </div>
                   <button
@@ -5124,6 +5223,7 @@ export default function AdminCondoApp() {
         <RoomDetailModal
           room={detailRoom}
           allRooms={rooms}
+          currentPeriod={period}
           onClose={() => setDetailRoom(null)}
           onRoomUpdated={(updatedRoom) => {
             setRooms((prev) =>

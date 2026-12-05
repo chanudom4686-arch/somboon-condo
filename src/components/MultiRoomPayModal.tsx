@@ -1,7 +1,7 @@
 'use client';
 
 // Batch Payment Recording Modal for Multi-Room Owners
-// Version 2.5 - Allows Juristic Admin to record 1 combined payment across multiple rooms of the same owner in 1 click
+// Version 2.7 - Save paid_amount and billing_period on batch payments
 
 import React, { useState, useMemo } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
@@ -155,6 +155,7 @@ export const MultiRoomPayModal: React.FC<MultiRoomPayModalProps> = ({
             contribution_deducted: rb.bill.contribution_deducted,
             prepaid_deducted: rb.bill.prepaid_deducted,
             total_amount: rb.bill.total_amount,
+            paid_amount: rb.bill.total_amount,
             is_paid: true,
             is_late_payment: false,
             paid_type: paymentMethod,
@@ -192,16 +193,18 @@ export const MultiRoomPayModal: React.FC<MultiRoomPayModalProps> = ({
 
       // 3. Record combined income transaction
       const roomLabels = checkedBills.map((rb) => formatRoomNo(rb.room.room_no)).join(', ');
-      await supabase.from('transactions').insert({
+      const { error: txErr } = await supabase.from('transactions').insert({
         fund_type: 'operating',
         type: 'income',
         category: 'รับชำระบิลรวมหลายห้อง',
         amount: paidAmount,
         tx_date: txDate,
+        billing_period: period,
         room_no: checkedBills[0]?.room.room_no || 'MULTI',
         payment_method: paymentMethod,
         note: `รับชำระรวม ${checkedBills.length} ห้อง (${roomLabels}) เจ้าของ: ${selectedOwnerName} รอบบิล ${period} • ${paymentMethod} ${note ? `[${note}]` : ''}`,
       });
+      if (txErr) console.error('Batch transaction insert error:', txErr);
 
       onSuccess();
       onClose();

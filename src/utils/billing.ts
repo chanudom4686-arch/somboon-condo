@@ -455,3 +455,69 @@ export function formatConsolidatedBillText(
   };
 }
 
+/**
+ * Resolve the effective billing period ("YYYY-MM") for an accounting transaction.
+ * Priority:
+ *  1. Explicit `billing_period` (YYYY-MM)
+ *  2. Billing period embedded in `note` (e.g. "รอบบิล 2026-12")
+ *  3. Fallback to month portion of `tx_date` ("YYYY-MM")
+ */
+export function getTransactionBillingPeriod(tx: {
+  billing_period?: string | null;
+  note?: string | null;
+  tx_date?: string | null;
+}): string {
+  const explicit = (tx.billing_period || '').trim();
+  if (/^\d{4}-\d{2}$/.test(explicit)) return explicit;
+
+  const noteMatch = (tx.note || '').match(/รอบบิล\s*(\d{4}-\d{2})/);
+  if (noteMatch?.[1]) return noteMatch[1];
+
+  const txDate = (tx.tx_date || '').trim();
+  if (/^\d{4}-\d{2}/.test(txDate)) return txDate.slice(0, 7);
+
+  return '';
+}
+
+/**
+ * Resolve total paid amount stored on a MeterLog, falling back to total_amount
+ * for legacy fully-paid logs created before paid_amount existed.
+ */
+export function getLogPaidAmount(
+  log?: { is_paid?: boolean | null; paid_amount?: number | null; total_amount?: number | null } | null
+): number {
+  if (!log) return 0;
+  const explicitPaid = Number(log.paid_amount);
+  if (!Number.isNaN(explicitPaid) && explicitPaid > 0) return explicitPaid;
+  return log.is_paid ? Math.max(0, Number(log.total_amount) || 0) : 0;
+}
+
+/**
+ * Compute normalized payment status ('paid' | 'partial' | 'unpaid'),
+ * paid amount, and remaining balance for a MeterLog against totalDue.
+ */
+export function getLogPaymentSummary(
+  log: { is_paid?: boolean | null; paid_amount?: number | null; total_amount?: number | null } | null | undefined,
+  totalDue: number
+): {
+  paidAmount: number;
+  remainingAmount: number;
+  status: 'paid' | 'partial' | 'unpaid';
+} {
+  const due = Math.max(0, Number(totalDue) || 0);
+  const paidAmount = getLogPaidAmount(log);
+  const isPaid = !!log?.is_paid || (due > 0 && paidAmount >= due);
+  if (isPaid) {
+    return { paidAmount: paidAmount > 0 ? paidAmount : due, remainingAmount: 0, status: 'paid' };
+  }
+  if (paidAmount > 0 && due > 0) {
+    return {
+      paidAmount,
+      remainingAmount: Math.max(0, Number((due - paidAmount).toFixed(2))),
+      status: 'partial',
+    };
+  }
+  return { paidAmount: 0, remainingAmount: due, status: 'unpaid' };
+}
+
+

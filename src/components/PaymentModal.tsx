@@ -1,12 +1,12 @@
 'use client';
 
 // Payment Recording Modal & Automatic Receipt Launcher with LINE Receipt Image Push
-// Version 2.5 - Supports Suggested Late Fee Engine (50 THB/day + 2% compound), Generates Receipt Image & Pushes to LINE
+// Version 2.7 - Partial payment tracking, sequential receipts, and remaining balance display
 
 import React, { useState, useRef } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
 import { createClient } from '@/utils/supabase/client';
-import { formatRoomNo, generateReceiptNo, calculateBill, isPeriodPastDue, calculateSuggestedLateFee, getPrintableCustomItems } from '@/utils/billing';
+import { formatRoomNo, generateReceiptNo, calculateBill, isPeriodPastDue, calculateSuggestedLateFee, getPrintableCustomItems, getLogPaidAmount } from '@/utils/billing';
 import { toPng } from 'html-to-image';
 
 interface PaymentModalProps {
@@ -58,6 +58,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   );
 
   const totalDue = billCalc.total_amount;
+  const alreadyPaid = getLogPaidAmount(meterLog);
+  const remainingDue = Math.max(0, Number((totalDue - alreadyPaid).toFixed(2)));
 
   // Suggested Late Fee calculation
   const suggested = calculateSuggestedLateFee(
@@ -67,7 +69,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     totalDue - currentLateFee
   );
 
-  const [amountStr, setAmountStr] = useState<string>(String(totalDue));
+  const [amountStr, setAmountStr] = useState<string>(String(remainingDue > 0 ? remainingDue : totalDue));
   const [paymentMethod, setPaymentMethod] = useState<'โอนเงิน' | 'เงินสด'>('โอนเงิน');
   const [note, setNote] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -79,6 +81,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     paidAmount: number;
     paidTimestamp: string;
     paymentMethod: string;
+    previouslyPaid: number;
+    totalPaidAfter: number;
+    remainingAfter: number;
+    isPartial: boolean;
   } | null>(null);
   const [isSendingLine, setIsSendingLine] = useState(false);
   const [lineSendSuccess, setLineSendSuccess] = useState<string | null>(null);
@@ -99,15 +105,17 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       prevM,
       lf
     );
-    setAmountStr(String(updatedBill.total_amount));
+    setAmountStr(String(Math.max(0, Number((updatedBill.total_amount - alreadyPaid).toFixed(2)))));
   };
 
   const amount = parseFloat(amountStr) || 0;
-  const isOverpaid = amount > totalDue;
-  const overpaidAmount = isOverpaid ? amount - totalDue : 0;
+  const isOverpaid = amount > remainingDue;
+  const overpaidAmount = isOverpaid ? Number((amount - remainingDue).toFixed(2)) : 0;
+  const isPartialPayment = amount > 0 && amount < remainingDue;
+  const remainingAfterThisPayment = isPartialPayment ? Number((remainingDue - amount).toFixed(2)) : 0;
 
   const handleSubmit = async () => {
-    if (amount <= 0 && totalDue > 0) {
+    if (amount <= 0 && remainingDue > 0) {
       setErrorMessage('กรุณาระบุยอดเงินที่ชำระ');
       return;
     }
@@ -118,9 +126,19 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     try {
       const nowIso = new Date().toISOString();
       const invoiceNo = `${formatRoomNo(room.room_no)}-${period}`;
-      const receiptNo = generateReceiptNo(invoiceNo, 1);
+      const { count: existingTxCount } = await supabase
+        .from('transactions')
+        .select('id', { count: 'exact', head: true })
+        .eq('type', 'income')
+        .eq('room_no', room.room_no)
+        .eq('billing_period', period);
+      const receiptSeq = (existingTxCount || 0) + 1;
+      const receiptNo = generateReceiptNo(invoiceNo, receiptSeq);
 
-      // 1. Upsert meter_logs as paid (with paymentMethod and is_late_payment)
+      const newPaidAmount = Math.min(totalDue, Number((alreadyPaid + amount).toFixed(2)));
+      const willBeFullyPaid = amount >= remainingDue;
+
+      // 1. Upsert meter_logs with cumulative paid_amount and full-paid flag
       const { error: logErr } = await supabase
         .from('meter_logs')
         .upsert(
@@ -139,7 +157,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             contribution_deducted: billCalc.contribution_deducted,
             prepaid_deducted: billCalc.prepaid_deducted,
             total_amount: billCalc.total_amount,
-            is_paid: true,
+            paid_amount: newPaidAmount,
+            is_paid: willBeFullyPaid,
             is_late_payment: isLatePayment,
             paid_type: paymentMethod,
             paid_timestamp: nowIso,
@@ -175,16 +194,18 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       }
 
       // 3. Record accounting transaction
-      await supabase.from('transactions').insert({
+      const { error: txErr } = await supabase.from('transactions').insert({
         fund_type: 'operating',
         type: 'income',
         category: 'รับชำระบิลค่าน้ำและค่าส่วนกลาง',
         amount: amount,
         tx_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }),
+        billing_period: period,
         room_no: room.room_no,
         payment_method: paymentMethod,
-        note: `ห้อง ${formatRoomNo(room.room_no)} รอบบิล ${period} (ใบเสร็จ: ${receiptNo} • ${paymentMethod}${isLatePayment ? ' • ชำระล่าช้า' : ''}) ${note ? `[${note}]` : ''}`,
+        note: `ห้อง ${formatRoomNo(room.room_no)} รอบบิล ${period} (ใบเสร็จ: ${receiptNo} • ${paymentMethod}${isLatePayment ? ' • ชำระล่าช้า' : ''}${!willBeFullyPaid ? ` • ชำระบางส่วน (คงเหลือ ${remainingAfterThisPayment.toLocaleString()} บ.)` : alreadyPaid > 0 ? ' • ชำระส่วนที่เหลือครบแล้ว' : ''}) ${note ? `[${note}]` : ''}`,
       });
+      if (txErr) console.error('Transaction insert error:', txErr);
 
       // Show receipt view with option to push image to LINE
       setSuccessReceipt({
@@ -192,6 +213,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         paidAmount: amount,
         paidTimestamp: nowIso,
         paymentMethod,
+        previouslyPaid: alreadyPaid,
+        totalPaidAfter: newPaidAmount,
+        remainingAfter: remainingAfterThisPayment,
+        isPartial: !willBeFullyPaid,
       });
 
       onPaymentSuccess(room.room_no);
@@ -259,7 +284,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           roomNo: room.room_no,
           imageUrl: publicReceiptUrl,
           period,
-          receiptText: `🧾 ใบเสร็จรับเงิน / Official Receipt\nห้อง / Room: ${formatRoomNo(room.room_no)} • เลขที่ / No: ${successReceipt?.receiptNo}\nรอบบิล / Period: ${period} • ยอดชำระ / Amount: ${amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท / THB (${paymentMethod})\nขอบพระคุณที่ชำระเงินตรงเวลาครับ / Thank you for your payment! 🙏`,
+          receiptText: `🧾 ใบเสร็จรับเงิน / Official Receipt\nห้อง / Room: ${formatRoomNo(room.room_no)} • เลขที่ / No: ${successReceipt?.receiptNo}\nรอบบิล / Period: ${period} • ยอดชำระ / Amount: ${amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท / THB (${paymentMethod})${successReceipt?.isPartial ? `\n🟡 ชำระบางส่วน • คงเหลือค้างชำระ / Remaining: ${successReceipt.remainingAfter.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท / THB` : ''}\nขอบพระคุณครับ / Thank you for your payment! 🙏`,
         }),
       });
 
@@ -400,14 +425,24 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                           <td className="text-right font-mono">+{billCalc.outstanding_balance.toFixed(2)}</td>
                         </tr>
                       )}
+                      {successReceipt.previouslyPaid > 0 && (
+                        <tr className="border-b border-neutral-300 font-semibold text-emerald-800">
+                          <td className="py-1">ชำระแล้วก่อนหน้า / Previously Paid</td>
+                          <td className="text-right font-mono">-{successReceipt.previouslyPaid.toFixed(2)}</td>
+                        </tr>
+                      )}
                     </tbody>
                   </table>
 
                   {/* Total Received Box */}
                   <div className="border-2 border-black bg-neutral-100 text-black p-2.5 rounded flex justify-between items-center mb-2">
                     <div>
-                      <div className="text-xs font-bold text-black">ยอดรับชำระสุทธิ</div>
-                      <div className="text-[10px] font-semibold text-neutral-700">TOTAL RECEIVED</div>
+                      <div className="text-xs font-bold text-black">
+                        {successReceipt.isPartial || successReceipt.previouslyPaid > 0 ? 'ยอดรับชำระครั้งนี้' : 'ยอดรับชำระสุทธิ'}
+                      </div>
+                      <div className="text-[10px] font-semibold text-neutral-700">
+                        {successReceipt.isPartial || successReceipt.previouslyPaid > 0 ? 'AMOUNT RECEIVED THIS TIME' : 'TOTAL RECEIVED'}
+                      </div>
                     </div>
                     <div className="text-right">
                       <span className="text-xl font-extrabold text-black font-mono">
@@ -417,11 +452,22 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     </div>
                   </div>
 
+                  {successReceipt.isPartial && (
+                    <div className="border-2 border-black bg-neutral-200 text-black px-2.5 py-1.5 rounded flex justify-between items-center mb-2 text-xs font-bold">
+                      <span>คงเหลือค้างชำระ / REMAINING BALANCE</span>
+                      <span className="font-mono text-sm">
+                        {successReceipt.remainingAfter.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท/THB
+                      </span>
+                    </div>
+                  )}
+
                   {/* Paid Status & Signature */}
                   <div className="bg-white border border-black p-2.5 rounded text-xs text-black flex justify-between items-center">
                     <div className="space-y-1">
                       <div className="font-bold text-black">
-                        ✓ ได้รับชำระเงินเรียบร้อยแล้ว / Paid Successfully {isLatePayment ? '(ชำระล่าช้า / Late)' : '(ตรงตามกำหนด / On Time)'}
+                        {successReceipt.isPartial
+                          ? `🟡 รับชำระบางส่วน / Partial Payment (คงเหลือ ${successReceipt.remainingAfter.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.)`
+                          : `✓ ได้รับชำระเงินเรียบร้อยแล้ว / Paid Successfully ${isLatePayment ? '(ชำระล่าช้า / Late)' : '(ตรงตามกำหนด / On Time)'}`}
                       </div>
                       <div className="text-neutral-800">
                         รับชำระโดย / Paid by: <b className="underline">{successReceipt.paymentMethod}</b>
@@ -591,6 +637,18 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             )}
           </div>
 
+          {/* Previous Partial Payment Summary */}
+          {alreadyPaid > 0 && (
+            <div className="bg-orange-50 border border-orange-300 rounded-xl p-2.5 text-[11px] space-y-1">
+              <div className="font-bold text-orange-900">🟡 ห้องนี้มีการชำระบางส่วนไว้แล้วในงวด {period}</div>
+              <div className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-slate-700">
+                <span>ยอดบิลเต็ม: <b>{totalDue.toLocaleString('th-TH', { minimumFractionDigits: 2 })}</b> บ.</span>
+                <span className="text-emerald-700">ชำระแล้วก่อนหน้า: <b>{alreadyPaid.toLocaleString('th-TH', { minimumFractionDigits: 2 })}</b> บ.</span>
+                <span className="text-rose-700">คงเหลือต้องชำระ: <b>{remainingDue.toLocaleString('th-TH', { minimumFractionDigits: 2 })}</b> บ.</span>
+              </div>
+            </div>
+          )}
+
           {/* Amount Input */}
           <div>
             <label className="text-slate-700 font-bold block mb-1">ยอดเงินที่รับชำระจริง (บาท)</label>
@@ -601,6 +659,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               onChange={(e) => setAmountStr(e.target.value)}
               className="w-full text-lg font-bold text-blue-700 font-mono border rounded-xl p-2.5 outline-none focus:ring-2 focus:ring-blue-500"
             />
+            {isPartialPayment && (
+              <p className="text-orange-700 mt-1 text-[11px] font-medium bg-orange-50 border border-orange-200 rounded-lg p-1.5">
+                🟡 ชำระบางส่วน — หลังบันทึกยอดชำระสะสมจะเป็น <b>{(alreadyPaid + amount).toLocaleString('th-TH', { minimumFractionDigits: 2 })}</b> / {totalDue.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท (คงเหลือค้างชำระ <b>{remainingAfterThisPayment.toLocaleString('th-TH', { minimumFractionDigits: 2 })}</b> บาท)
+              </p>
+            )}
             {isOverpaid && (
               <p className="text-emerald-700 mt-1 text-[11px] font-medium">
                 ★ ยอดชำระเกิน {overpaidAmount.toLocaleString()} บาท จะถูกนำไปสะสมเป็น <b>เงินฝากล่วงหน้า</b> สำหรับหักบิลเดือนถัดไปอัตโนมัติ

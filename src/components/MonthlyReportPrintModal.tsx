@@ -1,13 +1,14 @@
 'use client';
 
 // Printable A4 Monthly Noticeboard Report & Annual 12-Month Payment History Report
-// Version 2.5 - Supports 2 Report Editions:
+// Version 2.7 - Cash/transfer income breakdown and partial payment support
+// Supports 2 Report Editions:
 // 1. Juristic Full Detail (ฉบับนิติบุคคล & กรรมการ: ข้อมูลครบถ้วนสำหรับบริหารจัดการและตรวจสอบบัญชี)
 // 2. Resident & Public PDPA (ฉบับเจ้าของร่วม / ติดบอร์ด: อ่านง่าย สรุปชัดเจน ป้องกันข้อมูลส่วนบุคคลตาม พ.ร.บ. PDPA ไม่ระบุชื่อและยอดหนี้รายบุคคล)
 
 import React, { useState } from 'react';
 import { Room, MeterLog, BillCalculationResult, CondoConfig } from '@/types/condo';
-import { formatRoomNo } from '@/utils/billing';
+import { formatRoomNo, getTransactionBillingPeriod, getLogPaidAmount, getLogPaymentSummary } from '@/utils/billing';
 
 interface MonthlyReportPrintModalProps {
   period: string;
@@ -41,8 +42,8 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
     const set = new Set<string>();
     if (period) set.add(period);
     transactions.forEach((tx) => {
-      if (tx.billing_period) set.add(tx.billing_period);
-      else if (tx.tx_date) set.add(tx.tx_date.slice(0, 7));
+      const txPeriod = getTransactionBillingPeriod(tx);
+      if (txPeriod) set.add(txPeriod);
     });
     allYearLogs.forEach((l) => {
       if (l.period) set.add(l.period);
@@ -60,15 +61,16 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
     return Object.keys(map).length > 0 ? map : logMap;
   }, [selectedPeriod, period, logMap, allYearLogs]);
 
-  // Filter transactions for selected monthly period (matching billing_period or tx_date)
-  const periodTx = transactions.filter((tx) => {
-    if (tx.billing_period) return tx.billing_period === selectedPeriod;
-    return (tx.tx_date || '').startsWith(selectedPeriod);
-  });
+  // Filter transactions for selected monthly period using billing_period / note / tx_date fallback
+  const periodTx = transactions.filter((tx) => getTransactionBillingPeriod(tx) === selectedPeriod);
   const incomeTx = periodTx.filter((tx) => tx.type === 'รายรับ' || tx.type === 'income');
   const expenseTx = periodTx.filter((tx) => tx.type === 'รายจ่าย' || tx.type === 'expense');
 
   const totalIncome = incomeTx.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  const cashIncomeTotal = incomeTx
+    .filter((tx) => tx.payment_method === 'เงินสด' || tx.payment_method === 'cash')
+    .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  const transferIncomeTotal = Math.max(0, Number((totalIncome - cashIncomeTotal).toFixed(2)));
   const totalExpense = expenseTx.reduce((s, t) => s + (Number(t.amount) || 0), 0);
   const netSurplus = totalIncome - totalExpense;
 
@@ -98,8 +100,8 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
   // Calculate annual transaction sums
   const currentYear = selectedPeriod.split('-')[0] || '2026';
   const yearTx = transactions.filter((tx) => {
-    const pYear = tx.billing_period ? tx.billing_period.split('-')[0] : (tx.tx_date || '').split('-')[0];
-    return pYear === currentYear;
+    const txPeriod = getTransactionBillingPeriod(tx);
+    return txPeriod.split('-')[0] === currentYear;
   });
   const yearIncomeTx = yearTx.filter((tx) => tx.type === 'รายรับ' || tx.type === 'income');
   const yearExpenseTx = yearTx.filter((tx) => tx.type === 'รายจ่าย' || tx.type === 'expense');
@@ -509,6 +511,9 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
                   <span className="text-sm font-extrabold text-black font-mono">
                     +{totalIncome.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
                   </span>
+                  <span className="text-[9.5px] text-neutral-700 font-mono block mt-0.5">
+                    สด: {cashIncomeTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} • โอน: {transferIncomeTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                  </span>
                 </div>
                 <div className="border border-black rounded-lg p-2.5 bg-neutral-100">
                   <span className="text-neutral-700 block text-[10px] font-semibold">
@@ -593,17 +598,21 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
 
                 <div className="grid grid-cols-5 gap-1.5 text-[10px]">
                   {rooms.map((room) => {
-                    const log = logMap[room.room_no];
+                    const log = effectiveLogMap[room.room_no];
                     const bill = billMap[room.room_no];
                     const isPaid = !!log?.is_paid;
                     const isProblemStatus = room.status && room.status !== 'ปกติ';
                     const amt = bill ? bill.total_amount : 0;
+                    const paySummary = getLogPaymentSummary(log, amt);
+                    const isPartial = paySummary.status === 'partial';
 
                     return (
                       <div
                         key={room.room_no}
                         className={`print-avoid-break px-1.5 py-1 rounded flex items-center justify-between ${
-                          !isPaid
+                          isPartial
+                            ? 'bg-neutral-200 text-black border-2 border-black font-bold'
+                            : !isPaid
                             ? 'bg-neutral-900 text-white border-2 border-black font-bold'
                             : isProblemStatus
                             ? 'bg-neutral-200 text-black border-2 border-black font-bold'
@@ -618,6 +627,8 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
                             ? log?.is_late_payment
                               ? '✓ ชำระ(ล่าช้า)'
                               : '✓ ชำระแล้ว'
+                            : isPartial
+                            ? `บางส่วน (ค้าง ${paySummary.remainingAmount.toLocaleString()} บ.)`
                             : `ค้าง ${amt.toLocaleString()} บ.`}
                         </span>
                       </div>
@@ -721,7 +732,7 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
                         <tr key={tx.id}>
                           <td className="border border-black py-1 px-1.5 font-mono">{tx.tx_date}</td>
                           <td className="border border-black py-1 px-1.5 text-center font-mono font-bold">
-                            {tx.billing_period || tx.tx_date.slice(0, 7)}
+                            {getTransactionBillingPeriod(tx) || '-'}
                           </td>
                           <td className="border border-black py-1 px-1.5">
                             {tx.fund_type === 'maintenance_fund' ? 'กองทุนซ่อมบำรุง' : 'กองทุนดำเนินงาน'}
@@ -778,7 +789,7 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
                     const unpaidCount = rLogs.filter((l) => !l.is_paid).length;
                     const currentUnpaidAmt = rLogs
                       .filter((l) => !l.is_paid)
-                      .reduce((s, l) => s + (Number(l.total_amount) || 0), 0);
+                      .reduce((s, l) => s + Math.max(0, (Number(l.total_amount) || 0) - getLogPaidAmount(l)), 0);
                     const totalArrears = (Number(room.outstanding_balance) || 0) + currentUnpaidAmt;
                     const hasIssueOrArrears =
                       totalArrears > 0 || unpaidCount > 0 || (room.status && room.status !== 'ปกติ');

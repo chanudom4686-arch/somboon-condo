@@ -45,6 +45,7 @@ export interface MeterLog {
   contribution_deducted: number;
   prepaid_deducted: number;
   total_amount: number;
+  paid_amount?: number;
   is_paid: boolean;
   is_late_payment?: boolean;
   paid_type: string | null;

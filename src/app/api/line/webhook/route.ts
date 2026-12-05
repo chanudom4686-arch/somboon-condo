@@ -925,7 +925,7 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
               .from('transactions')
               .select('*')
               .order('tx_date', { ascending: false })
-              .limit(100);
+              .limit(5000);
 
             const totalIn = (allTxs || [])
               .filter((t: any) => t.type === 'รายรับ' || t.type === 'income')

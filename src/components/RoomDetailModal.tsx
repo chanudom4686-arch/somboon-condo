@@ -1,7 +1,7 @@
 'use client';
 
 // Room Details & Wallet (Contribution Credit & Prepaid Deposit) Modal
-// Version 1.4 - Zero Floor Reference + Editable Starting Meter & Outstanding Balance
+// Version 1.5 - Save billing_period on maintenance fund contribution transactions
 
 import React, { useState, useEffect } from 'react';
 import { Room, WalletLedgerItem } from '@/types/condo';
@@ -11,6 +11,7 @@ import { formatRoomNo } from '@/utils/billing';
 interface RoomDetailModalProps {
   room: Room;
   allRooms?: Room[];
+  currentPeriod?: string;
   onClose: () => void;
   onRoomUpdated: (updatedRoom: Room) => void;
 }
@@ -18,6 +19,7 @@ interface RoomDetailModalProps {
 export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
   room,
   allRooms = [],
+  currentPeriod,
   onClose,
   onRoomUpdated,
 }) => {
@@ -156,16 +158,19 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
         created_by: 'admin',
       });
 
-      await supabase.from('transactions').insert({
+      const txDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' });
+      const { error: txErr } = await supabase.from('transactions').insert({
         fund_type: 'maintenance_fund',
         type: 'income',
         category: 'เงินสมทบทุนซ่อมบำรุง',
         amount,
-        tx_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }),
+        tx_date: txDate,
+        billing_period: currentPeriod || txDate.slice(0, 7),
         room_no: room.room_no,
         payment_method: 'โอนเงิน',
         note: `ห้อง ${formatRoomNo(room.room_no)} สมทบทุนซ่อมตึก (${walletDesc || '-'})`,
       });
+      if (txErr) console.error('Contribution transaction insert error:', txErr);
 
       onRoomUpdated(updatedRoom as Room);
       setWalletAmount('');
