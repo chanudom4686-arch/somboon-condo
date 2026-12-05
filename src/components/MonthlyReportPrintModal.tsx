@@ -1,14 +1,17 @@
 'use client';
 
 // Printable A4 Monthly Noticeboard Report & Annual 12-Month Payment History Report
-// Version 2.7 - Cash/transfer income breakdown and partial payment support
-// Supports 2 Report Editions:
-// 1. Juristic Full Detail (ฉบับนิติบุคคล & กรรมการ: ข้อมูลครบถ้วนสำหรับบริหารจัดการและตรวจสอบบัญชี)
-// 2. Resident & Public PDPA (ฉบับเจ้าของร่วม / ติดบอร์ด: อ่านง่าย สรุปชัดเจน ป้องกันข้อมูลส่วนบุคคลตาม พ.ร.บ. PDPA ไม่ระบุชื่อและยอดหนี้รายบุคคล)
+// Version 3.0 - Senior-Friendly 4-Edition Layout, Color + B&W Print Mode, Font Scale Toggle,
+// Thai Buddhist-Era Dates, Cash/Transfer Breakdown, and Partial Payment Support
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Room, MeterLog, BillCalculationResult, CondoConfig } from '@/types/condo';
-import { formatRoomNo, getTransactionBillingPeriod, getLogPaidAmount, getLogPaymentSummary } from '@/utils/billing';
+import {
+  formatRoomNo,
+  getTransactionBillingPeriod,
+  getLogPaidAmount,
+  getLogPaymentSummary,
+} from '@/utils/billing';
 
 interface MonthlyReportPrintModalProps {
   period: string;
@@ -19,6 +22,67 @@ interface MonthlyReportPrintModalProps {
   config: Partial<CondoConfig>;
   allYearLogs?: MeterLog[];
   onClose: () => void;
+}
+
+const THAI_MONTHS = [
+  'มกราคม',
+  'กุมภาพันธ์',
+  'มีนาคม',
+  'เมษายน',
+  'พฤษภาคม',
+  'มิถุนายน',
+  'กรกฎาคม',
+  'สิงหาคม',
+  'กันยายน',
+  'ตุลาคม',
+  'พฤศจิกายน',
+  'ธันวาคม',
+];
+
+const THAI_MONTHS_SHORT = [
+  'ม.ค.',
+  'ก.พ.',
+  'มี.ค.',
+  'เม.ย.',
+  'พ.ค.',
+  'มิ.ย.',
+  'ก.ค.',
+  'ส.ค.',
+  'ก.ย.',
+  'ต.ค.',
+  'พ.ย.',
+  'ธ.ค.',
+];
+
+function formatThaiPeriod(periodStr: string): string {
+  const m = (periodStr || '').match(/^(\d{4})-(\d{2})$/);
+  if (!m) return periodStr;
+  const beYear = Number(m[1]) + 543;
+  const monthIdx = Number(m[2]) - 1;
+  const monthName = THAI_MONTHS[monthIdx] || m[2];
+  return `${monthName} พ.ศ. ${beYear}`;
+}
+
+function formatThaiYear(yearStr: string): string {
+  const y = Number(yearStr);
+  if (!y || Number.isNaN(y)) return yearStr;
+  return `พ.ศ. ${y + 543}`;
+}
+
+function formatThaiDateShort(dateStr: string): string {
+  const m = (dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return dateStr || '-';
+  const beShort = String((Number(m[1]) + 543) % 100).padStart(2, '0');
+  const monthShort = THAI_MONTHS_SHORT[Number(m[2]) - 1] || m[2];
+  const day = Number(m[3]);
+  return `${day} ${monthShort} ${beShort}`;
+}
+
+function formatMoney(n: number): string {
+  return Number(n || 0).toLocaleString('th-TH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 }
 
 export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = ({
@@ -34,11 +98,13 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
   const [selectedPeriod, setSelectedPeriod] = useState<string>(period);
   const [audience, setAudience] = useState<'juristic' | 'resident'>('juristic');
   const [reportType, setReportType] = useState<'monthly' | 'annual'>('monthly');
+  const [printMode, setPrintMode] = useState<'color' | 'bw'>('color');
+  const [fontScale, setFontScale] = useState<'normal' | 'large'>('large');
 
   const condoName = config.CONDO_NAME || 'นิติบุคคลอาคารชุดสมบูรณ์คอนโดทาวน์ (674)';
 
-  // Build list of distinct periods available from transactions, allYearLogs, and current period
-  const availablePeriods = React.useMemo(() => {
+  // Distinct available periods from current period, transactions, and allYearLogs
+  const availablePeriods = useMemo(() => {
     const set = new Set<string>();
     if (period) set.add(period);
     transactions.forEach((tx) => {
@@ -52,192 +118,509 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
   }, [period, transactions, allYearLogs]);
 
   // Log map matching selected period
-  const effectiveLogMap = React.useMemo(() => {
+  const effectiveLogMap = useMemo(() => {
     if (selectedPeriod === period) return logMap;
     const map: Record<string, MeterLog> = {};
-    allYearLogs.filter((l) => l.period === selectedPeriod).forEach((l) => {
-      map[l.room_no] = l;
-    });
+    allYearLogs
+      .filter((l) => l.period === selectedPeriod)
+      .forEach((l) => {
+        map[l.room_no] = l;
+      });
     return Object.keys(map).length > 0 ? map : logMap;
   }, [selectedPeriod, period, logMap, allYearLogs]);
 
-  // Filter transactions for selected monthly period using billing_period / note / tx_date fallback
-  const periodTx = transactions.filter((tx) => getTransactionBillingPeriod(tx) === selectedPeriod);
-  const incomeTx = periodTx.filter((tx) => tx.type === 'รายรับ' || tx.type === 'income');
-  const expenseTx = periodTx.filter((tx) => tx.type === 'รายจ่าย' || tx.type === 'expense');
+  // Monthly transactions & totals
+  const periodTx = useMemo(
+    () => transactions.filter((tx) => getTransactionBillingPeriod(tx) === selectedPeriod),
+    [transactions, selectedPeriod]
+  );
+  const incomeTx = useMemo(
+    () => periodTx.filter((tx) => tx.type === 'รายรับ' || tx.type === 'income'),
+    [periodTx]
+  );
+  const expenseTx = useMemo(
+    () => periodTx.filter((tx) => tx.type === 'รายจ่าย' || tx.type === 'expense'),
+    [periodTx]
+  );
 
-  const totalIncome = incomeTx.reduce((s, t) => s + (Number(t.amount) || 0), 0);
-  const cashIncomeTotal = incomeTx
-    .filter((tx) => tx.payment_method === 'เงินสด' || tx.payment_method === 'cash')
-    .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  const totalIncome = useMemo(
+    () => incomeTx.reduce((s, t) => s + (Number(t.amount) || 0), 0),
+    [incomeTx]
+  );
+  const cashIncomeTx = useMemo(
+    () => incomeTx.filter((tx) => tx.payment_method === 'เงินสด' || tx.payment_method === 'cash'),
+    [incomeTx]
+  );
+  const cashIncomeTotal = useMemo(
+    () => cashIncomeTx.reduce((s, t) => s + (Number(t.amount) || 0), 0),
+    [cashIncomeTx]
+  );
+  const cashIncomeCount = cashIncomeTx.length;
+  const transferIncomeCount = incomeTx.length - cashIncomeCount;
   const transferIncomeTotal = Math.max(0, Number((totalIncome - cashIncomeTotal).toFixed(2)));
-  const totalExpense = expenseTx.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+
+  const totalExpense = useMemo(
+    () => expenseTx.reduce((s, t) => s + (Number(t.amount) || 0), 0),
+    [expenseTx]
+  );
+  const paidExpenseCount = useMemo(
+    () => expenseTx.filter((tx) => tx.is_paid !== false).length,
+    [expenseTx]
+  );
+  const unpaidExpenseCount = expenseTx.length - paidExpenseCount;
   const netSurplus = totalIncome - totalExpense;
 
-  // Breakdown expenses by category
-  const expenseByCategory: Record<string, number> = {};
-  expenseTx.forEach((tx) => {
-    const cat = tx.category || 'ค่าใช้จ่ายทั่วไป';
-    expenseByCategory[cat] = (expenseByCategory[cat] || 0) + (Number(tx.amount) || 0);
-  });
+  // Monthly expenses grouped by category (sorted descending)
+  const expenseCategoriesSorted = useMemo(() => {
+    const map: Record<string, number> = {};
+    expenseTx.forEach((tx) => {
+      const cat = tx.category || 'ค่าใช้จ่ายทั่วไป';
+      map[cat] = (map[cat] || 0) + (Number(tx.amount) || 0);
+    });
+    return Object.entries(map).sort((a, b) => b[1] - a[1]);
+  }, [expenseTx]);
 
-  const paidRooms = rooms.filter((r) => effectiveLogMap[r.room_no]?.is_paid);
-  const unpaidRooms = rooms.filter((r) => !effectiveLogMap[r.room_no]?.is_paid);
+  // Room status counts for selected monthly period
+  const paidRooms = useMemo(
+    () => rooms.filter((r) => effectiveLogMap[r.room_no]?.is_paid),
+    [rooms, effectiveLogMap]
+  );
+  const partialRooms = useMemo(
+    () =>
+      rooms.filter(
+        (r) => !effectiveLogMap[r.room_no]?.is_paid && getLogPaidAmount(effectiveLogMap[r.room_no]) > 0
+      ),
+    [rooms, effectiveLogMap]
+  );
+  const unpaidRooms = useMemo(
+    () =>
+      rooms.filter(
+        (r) => !effectiveLogMap[r.room_no]?.is_paid && getLogPaidAmount(effectiveLogMap[r.room_no]) === 0
+      ),
+    [rooms, effectiveLogMap]
+  );
+
   const collectionPct = rooms.length > 0 ? ((paidRooms.length / rooms.length) * 100).toFixed(1) : '0.0';
+  const partialPct = rooms.length > 0 ? ((partialRooms.length / rooms.length) * 100).toFixed(1) : '0.0';
 
-  const billMap: Record<string, BillCalculationResult> = {};
-  bills.forEach((b) => {
-    billMap[b.room_no] = b;
-  });
+  const billMap = useMemo(() => {
+    const map: Record<string, BillCalculationResult> = {};
+    bills.forEach((b) => {
+      map[b.room_no] = b;
+    });
+    return map;
+  }, [bills]);
 
-  // Group allYearLogs by room_no for annual report
-  const logsByRoom: Record<string, MeterLog[]> = {};
-  allYearLogs.forEach((l) => {
-    if (!logsByRoom[l.room_no]) logsByRoom[l.room_no] = [];
-    logsByRoom[l.room_no].push(l);
-  });
-
-  // Calculate annual transaction sums
+  // Annual data for selected year
   const currentYear = selectedPeriod.split('-')[0] || '2026';
-  const yearTx = transactions.filter((tx) => {
-    const txPeriod = getTransactionBillingPeriod(tx);
-    return txPeriod.split('-')[0] === currentYear;
-  });
-  const yearIncomeTx = yearTx.filter((tx) => tx.type === 'รายรับ' || tx.type === 'income');
-  const yearExpenseTx = yearTx.filter((tx) => tx.type === 'รายจ่าย' || tx.type === 'expense');
-  const totalYearIncome = yearIncomeTx.reduce((s, t) => s + (Number(t.amount) || 0), 0);
-  const totalYearExpense = yearExpenseTx.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  const currentThaiYear = formatThaiYear(currentYear);
+  const currentBeYearNum = Number(currentYear) + 543 || 2569;
 
-  const yearExpenseByCategory: Record<string, number> = {};
-  yearExpenseTx.forEach((tx) => {
-    const cat = tx.category || 'ค่าใช้จ่ายทั่วไป';
-    yearExpenseByCategory[cat] = (yearExpenseByCategory[cat] || 0) + (Number(tx.amount) || 0);
-  });
+  const yearTx = useMemo(
+    () =>
+      transactions.filter((tx) => {
+        const txPeriod = getTransactionBillingPeriod(tx);
+        return txPeriod.split('-')[0] === currentYear;
+      }),
+    [transactions, currentYear]
+  );
+  const yearIncomeTx = useMemo(
+    () => yearTx.filter((tx) => tx.type === 'รายรับ' || tx.type === 'income'),
+    [yearTx]
+  );
+  const yearExpenseTx = useMemo(
+    () => yearTx.filter((tx) => tx.type === 'รายจ่าย' || tx.type === 'expense'),
+    [yearTx]
+  );
+  const totalYearIncome = useMemo(
+    () => yearIncomeTx.reduce((s, t) => s + (Number(t.amount) || 0), 0),
+    [yearIncomeTx]
+  );
+  const yearCashIncome = useMemo(
+    () =>
+      yearIncomeTx
+        .filter((tx) => tx.payment_method === 'เงินสด' || tx.payment_method === 'cash')
+        .reduce((s, t) => s + (Number(t.amount) || 0), 0),
+    [yearIncomeTx]
+  );
+  const yearTransferIncome = Math.max(0, Number((totalYearIncome - yearCashIncome).toFixed(2)));
+  const totalYearExpense = useMemo(
+    () => yearExpenseTx.reduce((s, t) => s + (Number(t.amount) || 0), 0),
+    [yearExpenseTx]
+  );
+  const yearNetSurplus = totalYearIncome - totalYearExpense;
+
+  const yearExpenseCategoriesSorted = useMemo(() => {
+    const map: Record<string, number> = {};
+    yearExpenseTx.forEach((tx) => {
+      const cat = tx.category || 'ค่าใช้จ่ายทั่วไป';
+      map[cat] = (map[cat] || 0) + (Number(tx.amount) || 0);
+    });
+    return Object.entries(map).sort((a, b) => b[1] - a[1]);
+  }, [yearExpenseTx]);
+
+  // 12-Month Breakdown for Annual Resident View
+  const monthlyBreakdown12 = useMemo(() => {
+    const buckets: Record<string, { income: number; expense: number; count: number }> = {};
+    yearTx.forEach((tx) => {
+      const p = getTransactionBillingPeriod(tx);
+      if (!buckets[p]) buckets[p] = { income: 0, expense: 0, count: 0 };
+      const amt = Number(tx.amount) || 0;
+      if (tx.type === 'รายรับ' || tx.type === 'income') buckets[p].income += amt;
+      else if (tx.type === 'รายจ่าย' || tx.type === 'expense') buckets[p].expense += amt;
+      buckets[p].count += 1;
+    });
+
+    return THAI_MONTHS.map((monthName, idx) => {
+      const key = `${currentYear}-${String(idx + 1).padStart(2, '0')}`;
+      const bucket = buckets[key];
+      return {
+        key,
+        label: `${monthName} ${currentBeYearNum}`,
+        hasData: !!bucket && bucket.count > 0,
+        income: bucket?.income || 0,
+        expense: bucket?.expense || 0,
+        net: (bucket?.income || 0) - (bucket?.expense || 0),
+      };
+    });
+  }, [yearTx, currentYear, currentBeYearNum]);
+
+  // Group allYearLogs for the currentYear by room_no
+  const logsByRoom = useMemo(() => {
+    const map: Record<string, MeterLog[]> = {};
+    allYearLogs
+      .filter((l) => !l.period || l.period.startsWith(currentYear))
+      .forEach((l) => {
+        if (!map[l.room_no]) map[l.room_no] = [];
+        map[l.room_no].push(l);
+      });
+    return map;
+  }, [allYearLogs, currentYear]);
+
+  // Precomputed rows for Annual Juristic Tables (NO room type column)
+  const annualRoomRows = useMemo(() => {
+    return rooms.map((room) => {
+      const rLogs =
+        logsByRoom[room.room_no] ||
+        (effectiveLogMap[room.room_no] ? [effectiveLogMap[room.room_no]] : []);
+      const paidCount = rLogs.filter((l) => l.is_paid).length;
+      const unpaidCount = rLogs.filter((l) => !l.is_paid).length;
+      const partialPaidAmt = rLogs
+        .filter((l) => !l.is_paid)
+        .reduce((s, l) => s + getLogPaidAmount(l), 0);
+      const currentUnpaidAmt = rLogs
+        .filter((l) => !l.is_paid)
+        .reduce(
+          (s, l) => s + Math.max(0, (Number(l.total_amount) || 0) - getLogPaidAmount(l)),
+          0
+        );
+      const totalArrears = (Number(room.outstanding_balance) || 0) + currentUnpaidAmt;
+      const hasIssueOrArrears =
+        totalArrears > 0 || unpaidCount > 0 || (!!room.status && room.status !== 'ปกติ');
+
+      return {
+        room,
+        paidCount,
+        unpaidCount,
+        partialPaidAmt,
+        totalArrears,
+        hasIssueOrArrears,
+      };
+    });
+  }, [rooms, logsByRoom, effectiveLogMap]);
+
+  const priorityArrearsRows = useMemo(
+    () =>
+      annualRoomRows
+        .filter((row) => row.totalArrears > 0 || row.unpaidCount > 0)
+        .sort((a, b) => b.totalArrears - a.totalArrears),
+    [annualRoomRows]
+  );
 
   // Total fund contribution credit across all rooms
-  const totalFundCredit = rooms.reduce((s, r) => s + (Number(r.contribution_credit) || 0), 0);
+  const totalFundCredit = useMemo(
+    () => rooms.reduce((s, r) => s + (Number(r.contribution_credit) || 0), 0),
+    [rooms]
+  );
+
+  // Color vs B&W High-Contrast Theme Classes (NO solid-black ink blocks!)
+  const bw = printMode === 'bw';
+  const t = {
+    badgeResident: bw
+      ? 'border-2 border-black bg-neutral-100 text-black'
+      : 'border-2 border-emerald-700 bg-emerald-50 text-emerald-950',
+    badgeJuristic: bw
+      ? 'border-2 border-black bg-neutral-100 text-black'
+      : 'border-2 border-blue-800 bg-blue-50 text-blue-950',
+    cardIncome: bw
+      ? 'border-2 border-black border-l-[6px] border-l-black bg-white'
+      : 'border-2 border-emerald-700 border-l-[6px] border-l-emerald-700 bg-emerald-50/40',
+    cardExpense: bw
+      ? 'border-2 border-black border-l-[6px] border-l-neutral-700 bg-neutral-50'
+      : 'border-2 border-rose-700 border-l-[6px] border-l-rose-700 bg-rose-50/40',
+    cardNet: bw
+      ? 'border-2 border-black border-l-[6px] border-l-black bg-neutral-100'
+      : 'border-2 border-blue-800 border-l-[6px] border-l-blue-800 bg-blue-50/40',
+    cardRate: bw
+      ? 'border-2 border-black border-l-[6px] border-l-neutral-500 bg-white'
+      : 'border-2 border-slate-800 border-l-[6px] border-l-slate-800 bg-slate-50',
+    incomeText: bw ? 'text-black' : 'text-emerald-900',
+    expenseText: bw ? 'text-black' : 'text-rose-900',
+    netText: bw ? 'text-black' : 'text-blue-950',
+    tableHead: bw ? 'bg-neutral-200 text-black' : 'bg-slate-100 text-black',
+    zebraRow: bw ? 'odd:bg-white even:bg-neutral-100' : 'odd:bg-white even:bg-slate-50/80',
+    fundBox: bw
+      ? 'border-2 border-black bg-neutral-50 text-black'
+      : 'border-2 border-amber-600 bg-amber-50/60 text-amber-950',
+    barPaid: bw ? 'bg-neutral-800' : 'bg-emerald-600',
+    barPartial: bw
+      ? 'bw-hatch border-l border-r border-black'
+      : 'color-hatch border-l border-r border-orange-500',
+    roomPaid: bw
+      ? 'border border-neutral-500 bg-white text-black'
+      : 'border border-emerald-500 bg-emerald-50/40 text-black',
+    roomPartial: bw
+      ? 'border-2 border-dashed border-black bg-neutral-100 text-black font-bold'
+      : 'border-2 border-dashed border-orange-600 bg-orange-50 text-orange-950 font-bold',
+    roomUnpaid: bw
+      ? 'border-2 border-black bg-neutral-200 text-black font-bold'
+      : 'border-2 border-rose-700 bg-rose-50 text-rose-950 font-bold',
+    statusPillPaid: bw
+      ? 'border border-black bg-white text-black'
+      : 'border border-emerald-600 bg-emerald-50 text-emerald-900',
+    statusPillUnpaid: bw
+      ? 'border-2 border-black bg-neutral-200 text-black font-bold'
+      : 'border border-amber-600 bg-amber-50 text-amber-950 font-bold',
+    highlightAlertBox: bw
+      ? 'border-2 border-black bg-neutral-100 text-black'
+      : 'border-2 border-rose-700 bg-rose-50/70 text-rose-950',
+  };
+
+  const printedDateThai = new Date().toLocaleDateString('th-TH', {
+    timeZone: 'Asia/Bangkok',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm overflow-y-auto print:static print:inset-auto print:z-auto print:bg-white print:overflow-visible print:backdrop-blur-none">
       {/* Screen Top Bar */}
-      <div className="sticky top-0 z-50 bg-white border-b px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm print:hidden">
-        <div>
-          <h2 className="font-bold text-slate-800 text-base sm:text-lg flex items-center gap-2">
-            <span>📋 บัญชีรายรับ-รายจ่าย & รายงานส่งมอบนิติบุคคล</span>
-            <span
-              className={`text-xs px-2.5 py-0.5 rounded-full font-bold ${
-                audience === 'resident'
-                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                  : 'bg-blue-100 text-blue-800 border border-blue-300'
-              }`}
+      <div className="sticky top-0 z-50 bg-white border-b px-4 py-3 space-y-2.5 shadow-sm print:hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-bold text-slate-800 text-base sm:text-lg flex flex-wrap items-center gap-2">
+              <span>📋 บัญชีรายรับ-รายจ่าย &amp; รายงานส่งมอบนิติบุคคล</span>
+              <span
+                className={`text-xs px-2.5 py-0.5 rounded-full font-bold ${
+                  audience === 'resident'
+                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                    : 'bg-blue-100 text-blue-800 border border-blue-300'
+                }`}
+              >
+                {audience === 'resident' ? '👥 ฉบับเจ้าของร่วม / ติดบอร์ด' : '🏢 ฉบับนิติบุคคล (เต็ม)'}
+              </span>
+            </h2>
+            <p className="text-xs text-slate-500">
+              {audience === 'resident'
+                ? 'สรุปภาพรวมรายรับ-รายจ่าย อ่านเข้าใจง่าย ตัวอักษรใหญ่ เหมาะสำหรับติดบอร์ดประกาศ'
+                : `รายงานรายละเอียดทางการเงินและสถานะครบ ${rooms.length} ห้องชุด สำหรับกรรมการนิติและผู้ตรวจสอบบัญชี`}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="px-4 py-2 bg-slate-900 hover:bg-black text-white font-bold rounded-xl shadow flex items-center gap-1.5 cursor-pointer"
             >
-              {audience === 'resident' ? '👥 ฉบับเจ้าของร่วม (PDPA)' : '🏢 ฉบับนิติบุคคล (เต็ม)'}
-            </span>
-          </h2>
-          <p className="text-xs text-slate-500">
-            {audience === 'resident'
-              ? 'สรุปภาพรวมรายรับ-รายจ่าย อ่านเข้าใจง่าย ไม่ระบุชื่อและยอดหนี้รายบุคคลตามมาตรฐาน PDPA'
-              : 'รายงานรายละเอียดทางการเงินและสถานะครบ 195 ห้อง สำหรับกรรมการนิติและผู้ตรวจสอบบัญชี'}
-          </p>
+              🖨️ พิมพ์ A4 / บันทึก PDF
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3 py-2 border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-xl font-medium cursor-pointer"
+            >
+              ปิดหน้าต่าง
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          {/* Audience Switcher */}
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
-            <button
-              type="button"
-              onClick={() => setAudience('juristic')}
-              className={`px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1 ${
-                audience === 'juristic'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              🏢 ฉบับนิติบุคคล
-            </button>
-            <button
-              type="button"
-              onClick={() => setAudience('resident')}
-              className={`px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1 ${
-                audience === 'resident'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              👥 ฉบับเจ้าของร่วม (PDPA)
-            </button>
-          </div>
-
-          {/* Period Switcher */}
-          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
-            <button
-              type="button"
-              onClick={() => setReportType('monthly')}
-              className={`px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1.5 ${
-                reportType === 'monthly'
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span>📄 รายเดือน</span>
-            </button>
-            {reportType === 'monthly' && (
-              <select
-                value={selectedPeriod}
-                onChange={(e) => setSelectedPeriod(e.target.value)}
-                className="bg-white text-slate-800 font-mono font-bold text-xs px-2.5 py-1 rounded-lg border border-slate-300 outline-none cursor-pointer hover:border-slate-400"
-                title="เลือกรอบเดือนที่ต้องการพิมพ์รายงาน"
+        {/* Interactive Controls Row */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Audience Switcher */}
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setAudience('juristic')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                  audience === 'juristic'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                {availablePeriods.map((p) => (
-                  <option key={p} value={p}>
-                    งวด {p}
-                  </option>
-                ))}
-              </select>
-            )}
-            <button
-              type="button"
-              onClick={() => setReportType('annual')}
-              className={`px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1.5 ${
-                reportType === 'annual'
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span>📅 รายปี ({currentYear})</span>
-            </button>
+                🏢 ฉบับนิติบุคคล
+              </button>
+              <button
+                type="button"
+                onClick={() => setAudience('resident')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                  audience === 'resident'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                👥 ฉบับเจ้าของร่วม
+              </button>
+            </div>
+
+            {/* Period Switcher */}
+            <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setReportType('monthly')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                  reportType === 'monthly'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                📄 รายเดือน
+              </button>
+              {reportType === 'monthly' && (
+                <select
+                  value={selectedPeriod}
+                  onChange={(e) => setSelectedPeriod(e.target.value)}
+                  className="bg-white text-slate-800 font-bold text-xs px-2.5 py-1 rounded-lg border border-slate-300 outline-none cursor-pointer hover:border-slate-400"
+                  title="เลือกรอบเดือนที่ต้องการพิมพ์รายงาน"
+                >
+                  {availablePeriods.map((p) => (
+                    <option key={p} value={p}>
+                      งวด {formatThaiPeriod(p)}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                onClick={() => setReportType('annual')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
+                  reportType === 'annual'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                📅 รายปี ({currentThaiYear})
+              </button>
+            </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="px-4 py-2 bg-slate-900 hover:bg-black text-white font-bold rounded-xl shadow flex items-center gap-1.5"
-          >
-            🖨️ พิมพ์ A4 / บันทึก PDF
-          </button>
+          {/* Print Color Mode & Font Scale Controls */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setPrintMode('color')}
+                className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                  printMode === 'color'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                🎨 พิมพ์สี
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrintMode('bw')}
+                className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                  printMode === 'bw'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                ⬛ ขาว-ดำ (ประหยัดหมึก)
+              </button>
+            </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3 py-2 border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-xl font-medium"
-          >
-            ปิดหน้าต่าง
-          </button>
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setFontScale('normal')}
+                className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                  fontScale === 'normal'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                ก ปกติ
+              </button>
+              <button
+                type="button"
+                onClick={() => setFontScale('large')}
+                className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                  fontScale === 'large'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                ก+ ใหญ่พิเศษ
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Print Stylesheet for Proper A4 Multi-Page Formatting & High Contrast */}
+      {/* Print Stylesheet for A4 Portrait & Senior-Friendly Scaling */}
       <style
         dangerouslySetInnerHTML={{
           __html: `
+        .bw-hatch {
+          background-image: repeating-linear-gradient(
+            45deg,
+            #d4d4d8,
+            #d4d4d8 4px,
+            #ffffff 4px,
+            #ffffff 8px
+          );
+        }
+        .color-hatch {
+          background-image: repeating-linear-gradient(
+            45deg,
+            #fb923c,
+            #fb923c 4px,
+            #fed7aa 4px,
+            #fed7aa 8px
+          );
+        }
+        .sheet-scale-normal {
+          font-size: 14px;
+          line-height: 1.55;
+        }
+        .sheet-scale-large {
+          font-size: 16px;
+          line-height: 1.6;
+        }
+        .sheet-scale-large .kpi-num {
+          font-size: 1.6rem !important;
+        }
+        .sheet-scale-large .section-title {
+          font-size: 1.08rem !important;
+        }
+        .sheet-scale-large table {
+          font-size: 0.94rem !important;
+        }
+        .sheet-scale-large .room-cell {
+          font-size: 0.9rem !important;
+        }
         @media print {
           * {
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
           html, body {
-            background: white !important;
-            color: black !important;
+            background: #ffffff !important;
+            color: #000000 !important;
             margin: 0 !important;
             padding: 0 !important;
           }
@@ -246,7 +629,7 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
           }
           @page {
             size: A4 portrait;
-            margin: 8mm 8mm;
+            margin: 10mm 10mm;
           }
           .report-a4-container {
             width: 100% !important;
@@ -255,6 +638,15 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
             padding: 0 !important;
             box-shadow: none !important;
             border-radius: 0 !important;
+            border: none !important;
+          }
+          .print-grid-2 {
+            display: grid !important;
+            grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+          }
+          .print-grid-3 {
+            display: grid !important;
+            grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
           }
           .print-avoid-break {
             page-break-inside: avoid;
@@ -276,567 +668,790 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
         }}
       />
 
-      {/* Printable Report Sheet */}
-      <div className="report-a4-container max-w-4xl mx-auto my-6 bg-white p-6 sm:p-8 rounded-2xl shadow-lg text-black text-xs space-y-4">
+      {/* Printable A4 Sheet */}
+      <div
+        className={`report-a4-container ${
+          fontScale === 'large' ? 'sheet-scale-large' : 'sheet-scale-normal'
+        } max-w-[820px] mx-auto my-6 bg-white p-6 sm:p-9 rounded-2xl shadow-lg text-black space-y-5`}
+      >
         {/* Document Header */}
-        <div className="text-center border-b-2 border-black pb-3">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono border border-black px-2 py-0.5 rounded font-bold">
+        <div className="border-b-2 border-black pb-3.5 space-y-2 print-avoid-break">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span
+              className={`text-xs px-3 py-1 rounded-md font-bold ${
+                audience === 'resident' ? t.badgeResident : t.badgeJuristic
+              }`}
+            >
               {audience === 'resident'
-                ? '👥 ฉบับเจ้าของร่วม / ติดบอร์ด (PDPA Compliant)'
-                : '🏢 ฉบับนิติบุคคล & คณะกรรมการ (Internal Juristic)'}
+                ? '👥 ฉบับเจ้าของร่วม / ติดบอร์ด'
+                : '🏢 ฉบับนิติบุคคล & คณะกรรมการ'}
             </span>
-            <span className="text-[10px] text-neutral-600 font-mono">
-              พิมพ์เมื่อ:{' '}
-              {new Date().toLocaleDateString('th-TH', {
-                timeZone: 'Asia/Bangkok',
-                year: 'numeric',
-                month: 'short',
-                day: 'numeric',
-              })}
+            <span className="text-xs font-semibold text-neutral-700">
+              วันที่พิมพ์: {printedDateThai}
             </span>
           </div>
-          <h1 className="text-lg font-extrabold text-black mt-2">{condoName}</h1>
-          <h2 className="text-sm font-bold text-black mt-0.5">
-            {audience === 'resident'
-              ? reportType === 'monthly'
-                ? `รายงานสรุปภาพรวมรายรับ–รายจ่าย ประจำเดือน ${selectedPeriod}`
-                : `รายงานสรุปภาพรวมการเงินและรายรับ-รายจ่าย ประจำปี ${currentYear}`
-              : reportType === 'monthly'
-              ? `ประกาศสรุปบัญชีรายรับ–รายจ่าย และสถานะการชำระค่าส่วนกลาง/ค่าน้ำ ประจำเดือน ${selectedPeriod}`
-              : `รายงานสรุปภาพรวมรายปี และประวัติการชำระเงินของห้องชุดทั้งหมด (${rooms.length} มิเตอร์ / 195 ห้องชุด)`}
-          </h2>
-          {audience === 'resident' && (
-            <p className="text-[10px] text-emerald-800 font-medium mt-1 bg-emerald-50 border border-emerald-300 py-1 px-3 rounded inline-block">
-              🛡️ รายงานนี้สรุปความโปร่งใสทางการเงินตาม พ.ร.บ. คุ้มครองข้อมูลส่วนบุคคล (PDPA) โดยไม่เปิดเผยชื่อหรือยอดค้างชำระของบุคคล
-            </p>
-          )}
+          <div className="text-center pt-1">
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-black">
+              {condoName}
+            </h1>
+            <h2 className="text-base sm:text-lg font-bold text-black mt-1">
+              {audience === 'resident'
+                ? reportType === 'monthly'
+                  ? `รายงานสรุปรายรับ–รายจ่าย ประจำเดือน ${formatThaiPeriod(selectedPeriod)}`
+                  : `รายงานสรุปรายรับ–รายจ่าย ประจำปี ${currentThaiYear}`
+                : reportType === 'monthly'
+                ? `รายงานบัญชีและสถานะการชำระเงินรายห้อง ประจำเดือน ${formatThaiPeriod(selectedPeriod)}`
+                : `รายงานสรุปบัญชีประจำปี และยอดค้างชำระรายห้อง ประจำปี ${currentThaiYear} (${rooms.length} ห้องชุด)`}
+            </h2>
+          </div>
         </div>
 
-        {/* ======================================================== */}
-        {/* VIEW 1: RESIDENT & PUBLIC PDPA VERSION (ฉบับเจ้าของร่วม) */}
-        {/* ======================================================== */}
+        {/* ============================================================ */}
+        {/* EDITION 1 & 2: RESIDENT / NOTICEBOARD VIEW (ฉบับเจ้าของร่วม) */}
+        {/* ============================================================ */}
         {audience === 'resident' ? (
           reportType === 'monthly' ? (
-            /* Monthly Resident PDPA View */
-            <div className="space-y-4">
-              {/* 1. Executive Summary Cards (Clean & Readable) */}
-              <div className="grid grid-cols-4 gap-2.5 print-avoid-break">
-                <div className="border-2 border-emerald-700 bg-emerald-50/50 rounded-xl p-3">
-                  <span className="text-emerald-900 block text-[10px] font-bold">💰 รายรับรวมประจำเดือน</span>
-                  <span className="text-base font-extrabold text-emerald-950 font-mono block mt-0.5">
-                    +{totalIncome.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
-                  </span>
-                  <span className="text-[9.5px] text-emerald-800">ค่าส่วนกลาง, ค่าน้ำ, รายรับอื่น</span>
+            <div className="space-y-5">
+              {/* 2x2 Large Summary Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 print-grid-2 gap-3.5 print-avoid-break">
+                <div className={`rounded-xl p-4 ${t.cardIncome}`}>
+                  <div className="text-sm font-bold text-neutral-800">▲ รายรับรวมประจำเดือน</div>
+                  <div className={`kpi-num text-2xl font-extrabold font-mono mt-1 ${t.incomeText}`}>
+                    +{formatMoney(totalIncome)} บาท
+                  </div>
+                  <div className="text-xs text-neutral-700 mt-1">
+                    ค่าส่วนกลาง, ค่าน้ำประปา, ค่าบำบัดน้ำเสีย ({incomeTx.length} รายการ)
+                  </div>
                 </div>
-                <div className="border-2 border-rose-700 bg-rose-50/50 rounded-xl p-3">
-                  <span className="text-rose-900 block text-[10px] font-bold">💸 รายจ่ายรวมประจำเดือน</span>
-                  <span className="text-base font-extrabold text-rose-950 font-mono block mt-0.5">
-                    -{totalExpense.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
-                  </span>
-                  <span className="text-[9.5px] text-rose-800">ค่าสาธารณูปโภค & บริหารตึก</span>
+
+                <div className={`rounded-xl p-4 ${t.cardExpense}`}>
+                  <div className="text-sm font-bold text-neutral-800">▼ รายจ่ายรวมประจำเดือน</div>
+                  <div className={`kpi-num text-2xl font-extrabold font-mono mt-1 ${t.expenseText}`}>
+                    -{formatMoney(totalExpense)} บาท
+                  </div>
+                  <div className="text-xs text-neutral-700 mt-1">
+                    ค่าสาธารณูปโภคและการบริหารอาคาร ({expenseTx.length} รายการ)
+                  </div>
                 </div>
-                <div className={`border-2 rounded-xl p-3 ${netSurplus >= 0 ? 'border-blue-700 bg-blue-50/50' : 'border-amber-700 bg-amber-50/50'}`}>
-                  <span className="text-slate-900 block text-[10px] font-bold">⚖️ คงเหลือสุทธิประจำงวด</span>
-                  <span className="text-base font-extrabold text-slate-950 font-mono block mt-0.5">
-                    {netSurplus >= 0 ? '+' : ''}{netSurplus.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
-                  </span>
-                  <span className="text-[9.5px] text-slate-700">
-                    {netSurplus >= 0 ? 'ดุลการเงินเป็นบวก' : 'รายจ่ายเกินรายรับในงวดนี้'}
-                  </span>
+
+                <div className={`rounded-xl p-4 ${t.cardNet}`}>
+                  <div className="text-sm font-bold text-neutral-800">◆ เงินคงเหลือสุทธิประจำงวด</div>
+                  <div className={`kpi-num text-2xl font-extrabold font-mono mt-1 ${t.netText}`}>
+                    {netSurplus >= 0 ? '+' : ''}
+                    {formatMoney(netSurplus)} บาท
+                  </div>
+                  <div className="text-xs text-neutral-700 mt-1">
+                    {netSurplus >= 0
+                      ? 'สถานะการเงิน: รายรับมากกว่ารายจ่าย (เป็นบวก)'
+                      : 'สถานะการเงิน: รายจ่ายเกินรายรับในงวดนี้'}
+                  </div>
                 </div>
-                <div className="border-2 border-black bg-neutral-900 text-white rounded-xl p-3">
-                  <span className="text-neutral-300 block text-[10px] font-bold">🏢 อัตราการชำระเงิน</span>
-                  <span className="text-base font-extrabold text-white font-mono block mt-0.5">
-                    {collectionPct}%
-                  </span>
-                  <span className="text-[9.5px] text-neutral-300">
-                    ชำระแล้ว {paidRooms.length} / {rooms.length} ห้อง
-                  </span>
+
+                <div className={`rounded-xl p-4 ${t.cardRate}`}>
+                  <div className="text-sm font-bold text-neutral-800">● ความคืบหน้าการชำระเงิน</div>
+                  <div className="kpi-num text-2xl font-extrabold font-mono mt-1 text-black">
+                    {collectionPct}%{' '}
+                    <span className="text-base font-bold">
+                      ({paidRooms.length} / {rooms.length} ห้อง)
+                    </span>
+                  </div>
+                  <div className="text-xs text-neutral-700 mt-1">
+                    ชำระบางส่วน {partialRooms.length} ห้อง • รอชำระ {unpaidRooms.length} ห้อง
+                  </div>
                 </div>
               </div>
 
-              {/* 2. Breakdown of Monthly Operating Expenses (หมวดหมู่รายจ่ายที่เจ้าของร่วมต้องการทราบ) */}
-              <div className="space-y-1.5 print-avoid-break">
-                <h3 className="font-bold text-black text-xs flex items-center justify-between border-b border-black pb-1">
-                  <span>1. รายละเอียดค่าใช้จ่ายในการบริหารอาคารประจำเดือน {selectedPeriod}</span>
-                  <span className="font-mono text-neutral-600">รวม {expenseTx.length} รายการ</span>
+              {/* Full-Width Expense Category Table */}
+              <div className="space-y-2 print-avoid-break">
+                <h3 className="section-title text-base font-extrabold text-black border-b-2 border-black pb-1 flex justify-between items-center">
+                  <span>1. สรุปค่าใช้จ่ายในการบริหารอาคาร ({formatThaiPeriod(selectedPeriod)})</span>
+                  <span className="text-xs font-semibold">รวม {expenseTx.length} รายการ</span>
                 </h3>
-                {Object.keys(expenseByCategory).length === 0 ? (
-                  <div className="p-3 border border-neutral-300 rounded-lg text-center text-neutral-500 text-[11px]">
+                {expenseCategoriesSorted.length === 0 ? (
+                  <div className="p-4 border-2 border-black rounded-xl text-center text-neutral-700 text-sm">
                     ไม่มีบันทึกรายการรายจ่ายในรอบเดือนนี้
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-2 text-[11px]">
-                    {Object.entries(expenseByCategory).map(([cat, amt]) => {
-                      const pct = totalExpense > 0 ? ((amt / totalExpense) * 100).toFixed(1) : '0';
-                      return (
-                        <div key={cat} className="flex items-center justify-between p-2 border border-neutral-300 rounded-lg bg-neutral-50">
-                          <span className="font-semibold text-slate-800">
-                            • {cat}
-                          </span>
-                          <span className="font-mono font-bold text-black">
-                            {amt.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ. <span className="text-[9.5px] text-neutral-500 font-normal">({pct}%)</span>
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  <table className="a4-report-table w-full border-collapse border-2 border-black text-sm">
+                    <thead>
+                      <tr className={t.tableHead}>
+                        <th className="border border-black py-2 px-3 text-left font-bold">
+                          ลำดับ / หมวดหมู่ค่าใช้จ่าย
+                        </th>
+                        <th className="border border-black py-2 px-3 text-right font-bold">
+                          จำนวนเงิน (บาท)
+                        </th>
+                        <th className="border border-black py-2 px-3 text-right font-bold">
+                          สัดส่วน
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {expenseCategoriesSorted.map(([cat, amt], idx) => {
+                        const pct = totalExpense > 0 ? ((amt / totalExpense) * 100).toFixed(1) : '0.0';
+                        return (
+                          <tr key={cat} className={t.zebraRow}>
+                            <td className="border border-black py-2.5 px-3 font-semibold">
+                              {idx + 1}. {cat}
+                            </td>
+                            <td className="border border-black py-2.5 px-3 text-right font-mono font-bold">
+                              {formatMoney(amt)}
+                            </td>
+                            <td className="border border-black py-2.5 px-3 text-right font-mono">
+                              {pct}%
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      <tr className={`${t.tableHead} font-extrabold`}>
+                        <td className="border border-black py-2.5 px-3 text-right">
+                          รวมรายจ่ายประจำเดือนทั้งสิ้น
+                        </td>
+                        <td className="border border-black py-2.5 px-3 text-right font-mono">
+                          {formatMoney(totalExpense)}
+                        </td>
+                        <td className="border border-black py-2.5 px-3 text-right font-mono">
+                          100.0%
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
                 )}
               </div>
 
-              {/* 3. Building Maintenance Fund Summary (กองทุนสมทบซ่อมบำรุง) */}
-              <div className="p-3 bg-amber-50/60 border border-amber-300 rounded-xl space-y-1 print-avoid-break">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-amber-950 text-xs">🔨 กองทุนสมทบซ่อมบำรุงอาคารและระบบสาธารณูปโภค</span>
-                  <span className="font-mono font-bold text-amber-950 text-xs">
-                    ยอดเครดิตสะสมรวม: {totalFundCredit.toLocaleString()} บาท
+              {/* Maintenance Fund Summary Box */}
+              <div className={`rounded-xl p-4 space-y-1.5 print-avoid-break ${t.fundBox}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-extrabold text-base">
+                    🔨 กองทุนสมทบซ่อมบำรุงอาคารและสาธารณูปโภค
+                  </span>
+                  <span className="font-mono font-extrabold text-base">
+                    ยอดเครดิตสะสมรวม: {totalFundCredit.toLocaleString('th-TH')} บาท
                   </span>
                 </div>
-                <p className="text-[10px] text-amber-900 leading-relaxed">
-                  เป็นเงินที่ระดมทุนจากเจ้าของร่วมทุกท่านเพื่อใช้เป็นค่าใช้จ่ายในการปรับปรุง ซ่อมแซมระบบปั๊มน้ำ ลิฟต์ ระบบไฟฟ้า และโครงสร้างอาคารส่วนกลาง โดยจะถูกนำมาหักลดหย่อนค่าส่วนกลางตามสัดส่วนที่ระเบียบกำหนด
+                <p className="text-xs leading-relaxed">
+                  เงินระดมทุนจากเจ้าของร่วมเพื่อใช้ปรับปรุงซ่อมแซมระบบปั๊มน้ำ ลิฟต์ ระบบไฟฟ้า และโครงสร้างส่วนกลาง โดยนำมาหักลดหย่อนค่าส่วนกลางตามระเบียบที่กำหนด
                 </p>
               </div>
 
-              {/* 3. Monthly Collection Summary Banner (NO individual rooms listed) */}
-              <div className="p-3.5 bg-neutral-50 border border-neutral-300 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs print-avoid-break">
-                <div>
-                  <span className="font-bold text-neutral-800 text-xs block">
-                    📊 สรุปสถานะการชำระเงินของอาคาร (รอบบิล {selectedPeriod} • ทั้งหมด {rooms.length} ห้องชุด)
+              {/* Visual Collection Progress Bar (No individual rooms listed) */}
+              <div className="border-2 border-black rounded-xl p-4 space-y-2.5 print-avoid-break bg-white">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-extrabold text-sm">
+                    📊 สัดส่วนการชำระเงินของอาคาร (ทั้งหมด {rooms.length} ห้องชุด)
                   </span>
-                  <span className="text-[10px] text-neutral-500">
-                    * ไม่ระบุเลขห้องหรือข้อมูลส่วนบุคคลตาม พ.ร.บ. คุ้มครองข้อมูลส่วนบุคคล (PDPA)
+                  <span className="text-xs font-semibold text-neutral-700">
+                    * สรุปภาพรวม ไม่แสดงเลขห้องหรือชื่อบุคคล
                   </span>
                 </div>
-                <div className="flex items-center gap-3 text-xs font-bold font-mono">
-                  <span className="bg-emerald-100 text-emerald-800 px-3 py-1.5 rounded-lg border border-emerald-300">
-                    ✅ ชำระแล้ว {paidRooms.length} ห้อง ({collectionPct}%)
+                <div className="w-full h-5 rounded-md border-2 border-black overflow-hidden flex bg-white">
+                  <div
+                    className={`h-full ${t.barPaid}`}
+                    style={{ width: `${collectionPct}%` }}
+                    title="ชำระครบแล้ว"
+                  />
+                  <div
+                    className={`h-full ${t.barPartial}`}
+                    style={{ width: `${partialPct}%` }}
+                    title="ชำระบางส่วน"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-x-6 gap-y-1.5 text-xs font-bold">
+                  <span className="inline-flex items-center gap-2">
+                    <span className={`inline-block w-4 h-4 border border-black ${t.barPaid}`} />
+                    [✓] ชำระครบแล้ว: {paidRooms.length} ห้อง ({collectionPct}%)
                   </span>
-                  <span className="bg-amber-100 text-amber-900 px-3 py-1.5 rounded-lg border border-amber-300">
-                    ⏳ ยังไม่ชำระ {unpaidRooms.length} ห้อง
+                  <span className="inline-flex items-center gap-2">
+                    <span className={`inline-block w-4 h-4 border border-black ${t.barPartial}`} />
+                    [◐] ชำระบางส่วน: {partialRooms.length} ห้อง
+                  </span>
+                  <span className="inline-flex items-center gap-2">
+                    <span className="inline-block w-4 h-4 border-2 border-black bg-white" />
+                    [ ] รอชำระ: {unpaidRooms.length} ห้อง
                   </span>
                 </div>
               </div>
             </div>
           ) : (
-            /* Annual Resident PDPA View */
-            <div className="space-y-4">
-              {/* Annual Executive Cards */}
-              <div className="grid grid-cols-3 gap-3 print-avoid-break">
-                <div className="border-2 border-emerald-700 bg-emerald-50 rounded-xl p-3">
-                  <span className="text-emerald-900 block text-[10px] font-bold">รายรับรวมทั้งปี ({currentYear})</span>
-                  <span className="text-base font-extrabold text-emerald-950 font-mono block mt-1">
-                    +{totalYearIncome.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
-                  </span>
-                </div>
-                <div className="border-2 border-rose-700 bg-rose-50 rounded-xl p-3">
-                  <span className="text-rose-900 block text-[10px] font-bold">รายจ่ายรวมทั้งปี ({currentYear})</span>
-                  <span className="text-base font-extrabold text-rose-950 font-mono block mt-1">
-                    -{totalYearExpense.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
-                  </span>
-                </div>
-                <div className="border-2 border-blue-700 bg-blue-50 rounded-xl p-3">
-                  <span className="text-blue-900 block text-[10px] font-bold">เงินคงเหลือสุทธิสะสมทั้งปี</span>
-                  <span className="text-base font-extrabold text-blue-950 font-mono block mt-1">
-                    {(totalYearIncome - totalYearExpense).toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
-                  </span>
-                </div>
-              </div>
-
-              {/* Annual Expense Categories */}
-              <div className="space-y-1.5 print-avoid-break">
-                <h3 className="font-bold text-black text-xs border-b border-black pb-1">
-                  สรุปรายจ่ายแยกตามหมวดหมู่ตลอดปี {currentYear}
-                </h3>
-                <div className="grid grid-cols-2 gap-2 text-[11px]">
-                  {Object.entries(yearExpenseByCategory).map(([cat, amt]) => {
-                    const pct = totalYearExpense > 0 ? ((amt / totalYearExpense) * 100).toFixed(1) : '0';
-                    return (
-                      <div key={cat} className="flex items-center justify-between p-2.5 border border-neutral-300 rounded-lg bg-neutral-50">
-                        <span className="font-semibold text-slate-800">• {cat}</span>
-                        <span className="font-mono font-bold text-black">
-                          {amt.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ. <span className="text-[9.5px] text-neutral-500 font-normal">({pct}%)</span>
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Annual Collection Summary Banner (NO floor or room breakdown) */}
-              <div className="p-3.5 bg-neutral-50 border border-neutral-300 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs print-avoid-break">
-                <div>
-                  <span className="font-bold text-neutral-800 text-xs block">
-                    📊 สรุปสถานะการชำระเงินของอาคาร ประจำปี {currentYear} (ทั้งหมด {rooms.length} ห้องชุด)
-                  </span>
-                  <span className="text-[10px] text-neutral-500">
-                    * สถิติภาพรวมเพื่อความโปร่งใส ไม่ระบุข้อมูลส่วนบุคคลตามหลักเกณฑ์ PDPA
-                  </span>
-                </div>
-                <div className="flex items-center gap-4 text-xs font-bold font-mono">
-                  <span className="bg-emerald-100 text-emerald-800 px-3 py-1.5 rounded-lg border border-emerald-300">
-                    ✅ ชำระครบถ้วน {paidRooms.length} ห้อง ({collectionPct}%)
-                  </span>
-                  <span className="bg-amber-100 text-amber-900 px-3 py-1.5 rounded-lg border border-amber-300">
-                    ⏳ มียอดค้างชำระ {unpaidRooms.length} ห้อง
-                  </span>
-                </div>
-              </div>
-            </div>
-          )
-        ) : (
-          /* ============================================================== */
-          /* VIEW 2: JURISTIC FULL DETAIL VERSION (ฉบับนิติบุคคล & กรรมการ) */
-          /* ============================================================== */
-          reportType === 'monthly' ? (
-            <>
-              {/* 1. Executive Financial Summary (4 Boxes in B&W High Contrast) */}
-              <div className="grid grid-cols-4 gap-2.5 print-avoid-break">
-                <div className="border border-black rounded-lg p-2.5 bg-white">
-                  <span className="text-neutral-700 block text-[10px] font-semibold">ห้องที่ชำระแล้ว</span>
-                  <span className="text-sm font-extrabold text-black font-mono">
-                    {paidRooms.length} / {rooms.length} ห้อง ({collectionPct}%)
-                  </span>
-                </div>
-                <div className="border-2 border-black rounded-lg p-2.5 bg-neutral-900 text-white">
-                  <span className="text-neutral-200 block text-[10px] font-semibold">
-                    ⚠ ห้องค้างชำระ / ยังไม่ชำระ
-                  </span>
-                  <span className="text-sm font-extrabold text-white font-mono">
-                    {unpaidRooms.length} ห้อง
-                  </span>
-                </div>
-                <div className="border border-black rounded-lg p-2.5 bg-white">
-                  <span className="text-neutral-700 block text-[10px] font-semibold">รายรับรวมประจำเดือน</span>
-                  <span className="text-sm font-extrabold text-black font-mono">
-                    +{totalIncome.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
-                  </span>
-                  <span className="text-[9.5px] text-neutral-700 font-mono block mt-0.5">
-                    สด: {cashIncomeTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} • โอน: {transferIncomeTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
-                  </span>
-                </div>
-                <div className="border border-black rounded-lg p-2.5 bg-neutral-100">
-                  <span className="text-neutral-700 block text-[10px] font-semibold">
-                    รายจ่ายรวม / คงเหลือสุทธิ
-                  </span>
-                  <span className="text-xs font-extrabold text-black font-mono block">
-                    จ่าย: -{totalExpense.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
-                  </span>
-                  <span className="text-[11px] font-bold text-black font-mono block">
-                    สุทธิ: {(totalIncome - totalExpense).toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
-                  </span>
-                </div>
-              </div>
-
-              {/* 2. Monthly Expense Itemization */}
-              <div className="space-y-1.5">
-                <h3 className="font-bold text-black text-xs">
-                  1. รายละเอียดรายจ่ายประจำเดือน {selectedPeriod} ({expenseTx.length} รายการ)
-                </h3>
-                {expenseTx.length === 0 ? (
-                  <div className="p-2.5 border border-black rounded-lg text-neutral-700 text-center text-[11px]">
-                    ไม่มีรายการรายจ่ายที่บันทึกในรอบเดือนนี้
+            /* Resident Annual View */
+            <div className="space-y-5">
+              {/* 3 Large Annual Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 print-grid-3 gap-3.5 print-avoid-break">
+                <div className={`rounded-xl p-4 ${t.cardIncome}`}>
+                  <div className="text-sm font-bold text-neutral-800">
+                    ▲ รายรับรวมทั้งปี ({currentThaiYear})
                   </div>
-                ) : (
-                  <table className="a4-report-table w-full border-collapse border border-black text-[11px] text-black">
-                    <thead>
-                      <tr className="bg-neutral-200 text-black">
-                        <th className="border border-black py-1.5 px-2 text-left">วันที่</th>
-                        <th className="border border-black py-1.5 px-2 text-left">กองทุน</th>
-                        <th className="border border-black py-1.5 px-2 text-left">หมวดหมู่</th>
-                        <th className="border border-black py-1.5 px-2 text-left">รายละเอียด</th>
-                        <th className="border border-black py-1.5 px-2 text-right">จำนวนเงิน (บาท)</th>
-                        <th className="border border-black py-1.5 px-2 text-center">สถานะ</th>
+                  <div className={`kpi-num text-2xl font-extrabold font-mono mt-1 ${t.incomeText}`}>
+                    +{formatMoney(totalYearIncome)} บ.
+                  </div>
+                </div>
+                <div className={`rounded-xl p-4 ${t.cardExpense}`}>
+                  <div className="text-sm font-bold text-neutral-800">
+                    ▼ รายจ่ายรวมทั้งปี ({currentThaiYear})
+                  </div>
+                  <div className={`kpi-num text-2xl font-extrabold font-mono mt-1 ${t.expenseText}`}>
+                    -{formatMoney(totalYearExpense)} บ.
+                  </div>
+                </div>
+                <div className={`rounded-xl p-4 ${t.cardNet}`}>
+                  <div className="text-sm font-bold text-neutral-800">
+                    ◆ เงินคงเหลือสุทธิทั้งปี
+                  </div>
+                  <div className={`kpi-num text-2xl font-extrabold font-mono mt-1 ${t.netText}`}>
+                    {yearNetSurplus >= 0 ? '+' : ''}
+                    {formatMoney(yearNetSurplus)} บ.
+                  </div>
+                </div>
+              </div>
+
+              {/* 12-Month Breakdown Table */}
+              <div className="space-y-2 print-avoid-break">
+                <h3 className="section-title text-base font-extrabold text-black border-b-2 border-black pb-1">
+                  1. ตารางสรุปรายรับ–รายจ่ายแยกตามเดือน (ประจำปี {currentThaiYear})
+                </h3>
+                <table className="a4-report-table w-full border-collapse border-2 border-black text-sm">
+                  <thead>
+                    <tr className={t.tableHead}>
+                      <th className="border border-black py-2 px-3 text-left font-bold">เดือน</th>
+                      <th className="border border-black py-2 px-3 text-right font-bold">
+                        รายรับ (บาท)
+                      </th>
+                      <th className="border border-black py-2 px-3 text-right font-bold">
+                        รายจ่าย (บาท)
+                      </th>
+                      <th className="border border-black py-2 px-3 text-right font-bold">
+                        คงเหลือสุทธิ (บาท)
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {monthlyBreakdown12.map((row) => (
+                      <tr key={row.key} className={t.zebraRow}>
+                        <td
+                          className={`border border-black py-1.5 px-3 ${
+                            row.hasData ? 'font-bold' : 'text-neutral-600'
+                          }`}
+                        >
+                          {row.label}
+                        </td>
+                        <td className="border border-black py-1.5 px-3 text-right font-mono">
+                          {row.hasData ? formatMoney(row.income) : '-'}
+                        </td>
+                        <td className="border border-black py-1.5 px-3 text-right font-mono">
+                          {row.hasData ? formatMoney(row.expense) : '-'}
+                        </td>
+                        <td className="border border-black py-1.5 px-3 text-right font-mono font-bold">
+                          {row.hasData
+                            ? `${row.net >= 0 ? '+' : ''}${formatMoney(row.net)}`
+                            : '-'}
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {expenseTx.map((tx) => (
-                        <tr key={tx.id}>
-                          <td className="border border-black py-1 px-2 font-mono">
-                            <div>{tx.tx_date}</div>
-                            {tx.billing_period && (
-                              <div className="text-[9.5px] text-neutral-600 font-sans">
-                                (งวด {tx.billing_period})
-                              </div>
-                            )}
-                          </td>
-                          <td className="border border-black py-1 px-2">
-                            {tx.fund_type === 'maintenance_fund' ? 'กองทุนซ่อมบำรุง' : 'กองทุนดำเนินงาน'}
-                          </td>
-                          <td className="border border-black py-1 px-2 font-semibold">{tx.category}</td>
-                          <td className="border border-black py-1 px-2">{tx.note || '-'}</td>
-                          <td className="border border-black py-1 px-2 text-right font-mono font-bold">
-                            {Number(tx.amount).toLocaleString('th-TH', { minimumFractionDigits: 2 })}
-                          </td>
-                          <td className="border border-black py-1 px-2 text-center font-bold">
-                            {tx.is_paid !== false ? 'ชำระแล้ว' : '⏳ ยังไม่ชำระ'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
+                    ))}
+                    <tr className={`${t.tableHead} font-extrabold`}>
+                      <td className="border border-black py-2 px-3 text-right">
+                        รวมสะสมตลอดปี {currentThaiYear}
+                      </td>
+                      <td className="border border-black py-2 px-3 text-right font-mono">
+                        +{formatMoney(totalYearIncome)}
+                      </td>
+                      <td className="border border-black py-2 px-3 text-right font-mono">
+                        -{formatMoney(totalYearExpense)}
+                      </td>
+                      <td className="border border-black py-2 px-3 text-right font-mono">
+                        {yearNetSurplus >= 0 ? '+' : ''}
+                        {formatMoney(yearNetSurplus)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
 
-              {/* 3. All 195 Rooms Payment Status Grid (5 Columns on A4 with B&W High-Contrast Highlight for Unpaid Rooms) */}
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black pb-1">
-                  <h3 className="font-bold text-black text-xs">
-                    2. สรุปสถานะการชำระเงินรายห้อง ครบทุกห้องชุด (รอบบิล {selectedPeriod})
-                  </h3>
-                  <div className="flex items-center gap-3 text-[10px] font-bold">
-                    <span className="inline-flex items-center gap-1">
-                      <span className="inline-block w-3 h-3 border border-black bg-white" />
-                      ช่องสีขาว = ชำระแล้ว ({paidRooms.length} ห้อง)
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <span className="inline-block w-3 h-3 border border-black bg-neutral-900" />
-                      แถบสีดำตัวอักษรขาว = ค้างชำระ / ยังไม่ชำระ ({unpaidRooms.length} ห้อง)
-                    </span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-5 gap-1.5 text-[10px]">
-                  {rooms.map((room) => {
-                    const log = effectiveLogMap[room.room_no];
-                    const bill = billMap[room.room_no];
-                    const isPaid = !!log?.is_paid;
-                    const isProblemStatus = room.status && room.status !== 'ปกติ';
-                    const amt = bill ? bill.total_amount : 0;
-                    const paySummary = getLogPaymentSummary(log, amt);
-                    const isPartial = paySummary.status === 'partial';
-
-                    return (
-                      <div
-                        key={room.room_no}
-                        className={`print-avoid-break px-1.5 py-1 rounded flex items-center justify-between ${
-                          isPartial
-                            ? 'bg-neutral-200 text-black border-2 border-black font-bold'
-                            : !isPaid
-                            ? 'bg-neutral-900 text-white border-2 border-black font-bold'
-                            : isProblemStatus
-                            ? 'bg-neutral-200 text-black border-2 border-black font-bold'
-                            : 'bg-white border border-neutral-400 text-black'
-                        }`}
-                      >
-                        <span className="font-bold font-mono">
-                          {!isPaid ? `⚠ ${formatRoomNo(room.room_no)}` : formatRoomNo(room.room_no)}
-                        </span>
-                        <span className="font-mono text-[9.5px]">
-                          {isPaid
-                            ? log?.is_late_payment
-                              ? '✓ ชำระ(ล่าช้า)'
-                              : '✓ ชำระแล้ว'
-                            : isPartial
-                            ? `บางส่วน (ค้าง ${paySummary.remainingAmount.toLocaleString()} บ.)`
-                            : `ค้าง ${amt.toLocaleString()} บ.`}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </>
-          ) : (
-            /* Annual Juristic View */
-            <div className="space-y-4">
-              {/* 1. Annual Financial Overview Cards (High Contrast B&W) */}
-              <div className="grid grid-cols-4 gap-2.5 print-avoid-break">
-                <div className="border border-black rounded-lg p-2.5 bg-white">
-                  <span className="text-neutral-700 block text-[10px] font-semibold">💰 รายรับรวมทั้งปี ({currentYear})</span>
-                  <span className="text-sm font-extrabold text-black font-mono block mt-0.5">
-                    +{totalYearIncome.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
-                  </span>
-                  <span className="text-[9.5px] text-neutral-600">รวมรายรับทุกรายการ</span>
-                </div>
-                <div className="border border-black rounded-lg p-2.5 bg-neutral-100">
-                  <span className="text-neutral-700 block text-[10px] font-semibold">💸 รายจ่ายรวมทั้งปี ({currentYear})</span>
-                  <span className="text-sm font-extrabold text-black font-mono block mt-0.5">
-                    -{totalYearExpense.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
-                  </span>
-                  <span className="text-[9.5px] text-neutral-600">รวม {yearExpenseTx.length} รายการ</span>
-                </div>
-                <div className="border-2 border-black rounded-lg p-2.5 bg-neutral-900 text-white">
-                  <span className="text-neutral-200 block text-[10px] font-semibold">⚖️ ยอดคงเหลือสุทธิประจำปี</span>
-                  <span className="text-sm font-extrabold text-white font-mono block mt-0.5">
-                    {(totalYearIncome - totalYearExpense).toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
-                  </span>
-                  <span className="text-[9.5px] text-neutral-300">
-                    {totalYearIncome - totalYearExpense >= 0 ? 'ดุลการเงินเป็นบวก' : 'รายจ่ายเกินรายรับ'}
-                  </span>
-                </div>
-                <div className="border border-black rounded-lg p-2.5 bg-white">
-                  <span className="text-neutral-700 block text-[10px] font-semibold">🔨 กองทุนสมทบคงเหลือ</span>
-                  <span className="text-sm font-extrabold text-black font-mono block mt-0.5">
-                    {totalFundCredit.toLocaleString()} บ.
-                  </span>
-                  <span className="text-[9.5px] text-neutral-600">เครดิตสมทบ 195 ห้อง</span>
-                </div>
-              </div>
-
-              {/* 2. Annual Expense Categories Breakdown */}
-              <div className="space-y-1.5 print-avoid-break">
-                <h3 className="font-bold text-black text-xs border-b border-black pb-1">
-                  1. สรุปหมวดหมู่รายจ่ายตลอดปี {currentYear} ({Object.keys(yearExpenseByCategory).length} หมวดหมู่)
+              {/* Annual Expense Categories Table */}
+              <div className="space-y-2 print-avoid-break">
+                <h3 className="section-title text-base font-extrabold text-black border-b-2 border-black pb-1">
+                  2. สรุปหมวดหมู่รายจ่ายตลอดปี {currentThaiYear}
                 </h3>
-                {Object.keys(yearExpenseByCategory).length === 0 ? (
-                  <div className="p-2 border border-black rounded text-center text-neutral-600 text-[11px]">
+                {yearExpenseCategoriesSorted.length === 0 ? (
+                  <div className="p-4 border-2 border-black rounded-xl text-center text-neutral-700 text-sm">
                     ไม่มีบันทึกรายการรายจ่ายในปีนี้
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-2 text-[10.5px]">
-                    {Object.entries(yearExpenseByCategory).map(([cat, amt]) => {
-                      const pct = totalYearExpense > 0 ? ((amt / totalYearExpense) * 100).toFixed(1) : '0';
-                      return (
-                        <div key={cat} className="flex items-center justify-between p-1.5 border border-black rounded bg-neutral-50">
-                          <span className="font-semibold text-black">• {cat}</span>
-                          <span className="font-mono font-bold text-black">
-                            {amt.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ. <span className="text-[9px] text-neutral-600 font-normal">({pct}%)</span>
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* 3. Itemized Annual Expenses Table */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between border-b border-black pb-1">
-                  <h3 className="font-bold text-black text-xs">
-                    2. รายละเอียดรายการรายจ่ายสะสมตลอดปี {currentYear} ({yearExpenseTx.length} รายการ)
-                  </h3>
-                  <span className="text-[10.5px] font-mono font-bold text-black">
-                    รวมทั้งสิ้น {totalYearExpense.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท
-                  </span>
-                </div>
-                {yearExpenseTx.length === 0 ? (
-                  <div className="p-2.5 border border-black rounded-lg text-neutral-700 text-center text-[11px]">
-                    ไม่มีรายการรายจ่ายที่บันทึกในปีนี้
-                  </div>
-                ) : (
-                  <table className="a4-report-table w-full border-collapse border border-black text-[10.5px] text-black">
+                  <table className="a4-report-table w-full border-collapse border-2 border-black text-sm">
                     <thead>
-                      <tr className="bg-neutral-200 text-black">
-                        <th className="border border-black py-1 px-1.5 text-left">วันที่จ่าย</th>
-                        <th className="border border-black py-1 px-1.5 text-center">ประจำรอบบิล</th>
-                        <th className="border border-black py-1 px-1.5 text-left">กองทุน</th>
-                        <th className="border border-black py-1 px-1.5 text-left">หมวดหมู่</th>
-                        <th className="border border-black py-1 px-1.5 text-left">รายละเอียด / หมายเหตุ</th>
-                        <th className="border border-black py-1 px-1.5 text-right">จำนวนเงิน (บาท)</th>
-                        <th className="border border-black py-1 px-1.5 text-center">สถานะ</th>
+                      <tr className={t.tableHead}>
+                        <th className="border border-black py-2 px-3 text-left font-bold">
+                          หมวดหมู่รายจ่าย
+                        </th>
+                        <th className="border border-black py-2 px-3 text-right font-bold">
+                          ยอดรวมทั้งปี (บาท)
+                        </th>
+                        <th className="border border-black py-2 px-3 text-right font-bold">
+                          สัดส่วน
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
-                      {yearExpenseTx.map((tx) => (
-                        <tr key={tx.id}>
-                          <td className="border border-black py-1 px-1.5 font-mono">{tx.tx_date}</td>
-                          <td className="border border-black py-1 px-1.5 text-center font-mono font-bold">
-                            {getTransactionBillingPeriod(tx) || '-'}
-                          </td>
-                          <td className="border border-black py-1 px-1.5">
-                            {tx.fund_type === 'maintenance_fund' ? 'กองทุนซ่อมบำรุง' : 'กองทุนดำเนินงาน'}
-                          </td>
-                          <td className="border border-black py-1 px-1.5 font-semibold">{tx.category}</td>
-                          <td className="border border-black py-1 px-1.5">{tx.note || '-'}</td>
-                          <td className="border border-black py-1 px-1.5 text-right font-mono font-bold">
-                            {Number(tx.amount).toLocaleString('th-TH', { minimumFractionDigits: 2 })}
-                          </td>
-                          <td className="border border-black py-1 px-1.5 text-center font-bold">
-                            {tx.is_paid !== false ? 'ชำระแล้ว' : '⏳ ยังไม่ชำระ'}
-                          </td>
-                        </tr>
-                      ))}
+                      {yearExpenseCategoriesSorted.map(([cat, amt], idx) => {
+                        const pct =
+                          totalYearExpense > 0 ? ((amt / totalYearExpense) * 100).toFixed(1) : '0.0';
+                        return (
+                          <tr key={cat} className={t.zebraRow}>
+                            <td className="border border-black py-2 px-3 font-semibold">
+                              {idx + 1}. {cat}
+                            </td>
+                            <td className="border border-black py-2 px-3 text-right font-mono font-bold">
+                              {formatMoney(amt)}
+                            </td>
+                            <td className="border border-black py-2 px-3 text-right font-mono">
+                              {pct}%
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 )}
               </div>
-
-              {/* 4. All 195 Rooms Payment & Arrears Status */}
-              <div className="space-y-2 pt-2 border-t border-black">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-bold text-black text-xs">
-                    3. สรุปประวัติการชำระเงินรายปี และยอดค้างชำระสะสมของทุกห้องชุด (195 ห้องชุด)
-                  </h3>
-                  <div className="flex items-center gap-3 text-[10px] font-bold">
-                    <span className="inline-flex items-center gap-1">
-                      <span className="inline-block w-3 h-3 border border-black bg-white" />
-                      แถวสีขาว = ชำระปกติ ไม่มียอดค้าง
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <span className="inline-block w-3 h-3 border border-black bg-neutral-900" />
-                      แถบสีดำ / พื้นเทา = ห้องค้างชำระ หรือห้องมีปัญหา
-                    </span>
-                  </div>
+            </div>
+          )
+        ) : reportType === 'monthly' ? (
+          /* ================================================================ */
+          /* EDITION 3: JURISTIC MONTHLY VIEW (ฉบับนิติบุคคล รายเดือน)       */
+          /* ================================================================ */
+          <div className="space-y-5">
+            {/* 2x2 Large Executive Summary Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 print-grid-2 gap-3.5 print-avoid-break">
+              <div className={`rounded-xl p-4 ${t.cardRate}`}>
+                <div className="text-sm font-bold text-neutral-800">
+                  🏢 สถานะห้องชุด ({rooms.length} ห้อง)
                 </div>
+                <div className="kpi-num text-xl font-extrabold font-mono mt-1 text-black">
+                  ชำระครบ {paidRooms.length} ห้อง ({collectionPct}%)
+                </div>
+                <div className="text-xs font-bold text-black mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+                  <span>[◐] ชำระบางส่วน: {partialRooms.length} ห้อง</span>
+                  <span>[!] ยังไม่ชำระ: {unpaidRooms.length} ห้อง</span>
+                </div>
+              </div>
 
-              <table className="a4-report-table w-full border-collapse border border-black text-[10.5px] text-black">
+              <div className={`rounded-xl p-4 ${t.cardIncome}`}>
+                <div className="text-sm font-bold text-neutral-800">▲ รายรับรวมประจำเดือน</div>
+                <div className={`kpi-num text-2xl font-extrabold font-mono mt-1 ${t.incomeText}`}>
+                  +{formatMoney(totalIncome)} บ.
+                </div>
+                <div className="text-xs font-bold font-mono text-black mt-1.5">
+                  💵 เงินสด: {formatMoney(cashIncomeTotal)} บ. ({cashIncomeCount}) &nbsp;|&nbsp; 🏦 โอน: {formatMoney(transferIncomeTotal)} บ. ({transferIncomeCount})
+                </div>
+              </div>
+
+              <div className={`rounded-xl p-4 ${t.cardExpense}`}>
+                <div className="text-sm font-bold text-neutral-800">▼ รายจ่ายรวมประจำเดือน</div>
+                <div className={`kpi-num text-2xl font-extrabold font-mono mt-1 ${t.expenseText}`}>
+                  -{formatMoney(totalExpense)} บ.
+                </div>
+                <div className="text-xs text-neutral-700 mt-1">
+                  รวม {expenseTx.length} รายการ (จ่ายแล้ว {paidExpenseCount} • รอจ่าย {unpaidExpenseCount})
+                </div>
+              </div>
+
+              <div className={`rounded-xl p-4 ${t.cardNet}`}>
+                <div className="text-sm font-bold text-neutral-800">◆ คงเหลือสุทธิประจำงวด</div>
+                <div className={`kpi-num text-2xl font-extrabold font-mono mt-1 ${t.netText}`}>
+                  {netSurplus >= 0 ? '+' : ''}
+                  {formatMoney(netSurplus)} บ.
+                </div>
+                <div className="text-xs text-neutral-700 mt-1">
+                  {netSurplus >= 0 ? 'ดุลการเงินเป็นบวก' : 'รายจ่ายเกินรายรับ'} • เครดิตกองทุนสมทบคงเหลือ {totalFundCredit.toLocaleString('th-TH')} บ.
+                </div>
+              </div>
+            </div>
+
+            {/* Monthly Expense Itemization */}
+            <div className="space-y-2">
+              <h3 className="section-title text-base font-extrabold text-black border-b-2 border-black pb-1">
+                1. รายละเอียดรายจ่าย ({formatThaiPeriod(selectedPeriod)}) — {expenseTx.length} รายการ
+              </h3>
+              {expenseTx.length === 0 ? (
+                <div className="p-4 border-2 border-black rounded-xl text-neutral-700 text-center text-sm">
+                  ไม่มีรายการรายจ่ายที่บันทึกในรอบเดือนนี้
+                </div>
+              ) : (
+                <table className="a4-report-table w-full border-collapse border-2 border-black text-sm text-black">
+                  <thead>
+                    <tr className={t.tableHead}>
+                      <th className="border border-black py-2 px-2.5 text-left">วันที่</th>
+                      <th className="border border-black py-2 px-2.5 text-left">กองทุน</th>
+                      <th className="border border-black py-2 px-2.5 text-left">หมวดหมู่ / รายละเอียด</th>
+                      <th className="border border-black py-2 px-2.5 text-right">จำนวนเงิน (บาท)</th>
+                      <th className="border border-black py-2 px-2.5 text-center">สถานะ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {expenseTx.map((tx) => (
+                      <tr key={tx.id} className={t.zebraRow}>
+                        <td className="border border-black py-2 px-2.5 font-mono text-xs">
+                          <div>{formatThaiDateShort(tx.tx_date)}</div>
+                          {tx.billing_period && (
+                            <div className="text-[11px] text-neutral-700 font-sans">
+                              (งวด {formatThaiPeriod(tx.billing_period)})
+                            </div>
+                          )}
+                        </td>
+                        <td className="border border-black py-2 px-2.5">
+                          {tx.fund_type === 'maintenance_fund' ? 'กองทุนซ่อมบำรุง' : 'กองทุนดำเนินงาน'}
+                        </td>
+                        <td className="border border-black py-2 px-2.5">
+                          <div className="font-bold">{tx.category}</div>
+                          {tx.note && tx.note !== tx.category && (
+                            <div className="text-xs text-neutral-700">{tx.note}</div>
+                          )}
+                        </td>
+                        <td className="border border-black py-2 px-2.5 text-right font-mono font-bold">
+                          {formatMoney(Number(tx.amount))}
+                        </td>
+                        <td className="border border-black py-2 px-2.5 text-center">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-xs ${
+                              tx.is_paid !== false ? t.statusPillPaid : t.statusPillUnpaid
+                            }`}
+                          >
+                            {tx.is_paid !== false ? '✓ จ่ายแล้ว' : '⏳ รอจ่าย'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {/* 3-Column Large-Text Room Status Grid (Color & B&W Safe) */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-black pb-1.5">
+                <h3 className="section-title text-base font-extrabold text-black">
+                  2. สรุปสถานะการชำระเงินรายห้อง ครบทุกห้องชุด ({formatThaiPeriod(selectedPeriod)})
+                </h3>
+              </div>
+
+              <div className="flex flex-wrap gap-4 text-xs font-bold bg-neutral-50 border border-black rounded-lg p-2.5 print-avoid-break">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className={`inline-block w-4 h-4 rounded ${t.roomPaid}`} />
+                  [✓] ชำระครบแล้ว ({paidRooms.length} ห้อง)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className={`inline-block w-4 h-4 rounded ${t.roomPartial}`} />
+                  [◐] ชำระบางส่วน ({partialRooms.length} ห้อง)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className={`inline-block w-4 h-4 rounded ${t.roomUnpaid}`} />
+                  [!] ค้างชำระ / ยังไม่ชำระ ({unpaidRooms.length} ห้อง)
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 print-grid-3 gap-2">
+                {rooms.map((room) => {
+                  const log = effectiveLogMap[room.room_no];
+                  const bill = billMap[room.room_no];
+                  const isPaid = !!log?.is_paid;
+                  const amt = bill ? bill.total_amount : 0;
+                  const paySummary = getLogPaymentSummary(log, amt);
+                  const isPartial = paySummary.status === 'partial';
+
+                  const boxClass = isPaid ? t.roomPaid : isPartial ? t.roomPartial : t.roomUnpaid;
+                  const prefix = isPaid ? '✓' : isPartial ? '◐' : '!';
+                  const statusLabel = isPaid
+                    ? log?.is_late_payment
+                      ? 'ชำระ(ล่าช้า)'
+                      : 'ชำระแล้ว'
+                    : isPartial
+                    ? `ค้าง ${paySummary.remainingAmount.toLocaleString('th-TH')} (จ่าย ${paySummary.paidAmount.toLocaleString('th-TH')})`
+                    : `ค้าง ${amt.toLocaleString('th-TH')} บ.`;
+
+                  return (
+                    <div
+                      key={room.room_no}
+                      className={`room-cell print-avoid-break rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-xs ${boxClass}`}
+                    >
+                      <span className="font-mono font-extrabold">
+                        [{prefix}] {formatRoomNo(room.room_no)}
+                      </span>
+                      <span className="font-mono text-right">{statusLabel}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* ================================================================ */
+          /* EDITION 4: JURISTIC ANNUAL VIEW (ฉบับนิติบุคคล รายปี)           */
+          /* ================================================================ */
+          <div className="space-y-5">
+            {/* 2x2 Annual Executive Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 print-grid-2 gap-3.5 print-avoid-break">
+              <div className={`rounded-xl p-4 ${t.cardIncome}`}>
+                <div className="text-sm font-bold text-neutral-800">
+                  ▲ รายรับรวมทั้งปี ({currentThaiYear})
+                </div>
+                <div className={`kpi-num text-2xl font-extrabold font-mono mt-1 ${t.incomeText}`}>
+                  +{formatMoney(totalYearIncome)} บ.
+                </div>
+                <div className="text-xs font-bold font-mono text-black mt-1.5">
+                  💵 สด: {formatMoney(yearCashIncome)} บ. &nbsp;|&nbsp; 🏦 โอน: {formatMoney(yearTransferIncome)} บ.
+                </div>
+              </div>
+
+              <div className={`rounded-xl p-4 ${t.cardExpense}`}>
+                <div className="text-sm font-bold text-neutral-800">
+                  ▼ รายจ่ายรวมทั้งปี ({currentThaiYear})
+                </div>
+                <div className={`kpi-num text-2xl font-extrabold font-mono mt-1 ${t.expenseText}`}>
+                  -{formatMoney(totalYearExpense)} บ.
+                </div>
+                <div className="text-xs text-neutral-700 mt-1">
+                  รวม {yearExpenseTx.length} รายการตลอดปี
+                </div>
+              </div>
+
+              <div className={`rounded-xl p-4 ${t.cardNet}`}>
+                <div className="text-sm font-bold text-neutral-800">◆ ยอดคงเหลือสุทธิประจำปี</div>
+                <div className={`kpi-num text-2xl font-extrabold font-mono mt-1 ${t.netText}`}>
+                  {yearNetSurplus >= 0 ? '+' : ''}
+                  {formatMoney(yearNetSurplus)} บ.
+                </div>
+                <div className="text-xs text-neutral-700 mt-1">
+                  {yearNetSurplus >= 0 ? 'ดุลการเงินเป็นบวก' : 'รายจ่ายเกินรายรับ'}
+                </div>
+              </div>
+
+              <div className={`rounded-xl p-4 ${t.cardRate}`}>
+                <div className="text-sm font-bold text-neutral-800">
+                  🔨 กองทุนสมทบซ่อมบำรุงคงเหลือ
+                </div>
+                <div className="kpi-num text-2xl font-extrabold font-mono mt-1 text-black">
+                  {totalFundCredit.toLocaleString('th-TH')} บ.
+                </div>
+                <div className="text-xs text-neutral-700 mt-1">
+                  เครดิตสมทบสะสมทั้งหมด {rooms.length} ห้องชุด
+                </div>
+              </div>
+            </div>
+
+            {/* Annual Expense Categories */}
+            <div className="space-y-2 print-avoid-break">
+              <h3 className="section-title text-base font-extrabold text-black border-b-2 border-black pb-1">
+                1. สรุปหมวดหมู่รายจ่ายตลอดปี {currentThaiYear} ({yearExpenseCategoriesSorted.length} หมวดหมู่)
+              </h3>
+              {yearExpenseCategoriesSorted.length === 0 ? (
+                <div className="p-3 border-2 border-black rounded-xl text-center text-neutral-700 text-sm">
+                  ไม่มีบันทึกรายการรายจ่ายในปีนี้
+                </div>
+              ) : (
+                <table className="a4-report-table w-full border-collapse border-2 border-black text-sm">
+                  <thead>
+                    <tr className={t.tableHead}>
+                      <th className="border border-black py-2 px-3 text-left">หมวดหมู่รายจ่าย</th>
+                      <th className="border border-black py-2 px-3 text-right">จำนวนเงิน (บาท)</th>
+                      <th className="border border-black py-2 px-3 text-right">สัดส่วน</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {yearExpenseCategoriesSorted.map(([cat, amt], idx) => {
+                      const pct =
+                        totalYearExpense > 0 ? ((amt / totalYearExpense) * 100).toFixed(1) : '0.0';
+                      return (
+                        <tr key={cat} className={t.zebraRow}>
+                          <td className="border border-black py-2 px-3 font-semibold">
+                            {idx + 1}. {cat}
+                          </td>
+                          <td className="border border-black py-2 px-3 text-right font-mono font-bold">
+                            {formatMoney(amt)}
+                          </td>
+                          <td className="border border-black py-2 px-3 text-right font-mono">
+                            {pct}%
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {/* Itemized Annual Expenses Table */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-black pb-1">
+                <h3 className="section-title text-base font-extrabold text-black">
+                  2. รายละเอียดรายการรายจ่ายสะสมตลอดปี {currentThaiYear} ({yearExpenseTx.length} รายการ)
+                </h3>
+                <span className="text-xs font-mono font-extrabold text-black">
+                  รวมทั้งสิ้น {formatMoney(totalYearExpense)} บาท
+                </span>
+              </div>
+              {yearExpenseTx.length === 0 ? (
+                <div className="p-3 border-2 border-black rounded-xl text-neutral-700 text-center text-sm">
+                  ไม่มีรายการรายจ่ายที่บันทึกในปีนี้
+                </div>
+              ) : (
+                <table className="a4-report-table w-full border-collapse border-2 border-black text-sm text-black">
+                  <thead>
+                    <tr className={t.tableHead}>
+                      <th className="border border-black py-2 px-2 text-left">วันที่จ่าย</th>
+                      <th className="border border-black py-2 px-2 text-center">รอบบิล</th>
+                      <th className="border border-black py-2 px-2 text-left">กองทุน</th>
+                      <th className="border border-black py-2 px-2 text-left">หมวดหมู่ / รายละเอียด</th>
+                      <th className="border border-black py-2 px-2 text-right">จำนวนเงิน (บาท)</th>
+                      <th className="border border-black py-2 px-2 text-center">สถานะ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {yearExpenseTx.map((tx) => (
+                      <tr key={tx.id} className={t.zebraRow}>
+                        <td className="border border-black py-1.5 px-2 font-mono text-xs">
+                          {formatThaiDateShort(tx.tx_date)}
+                        </td>
+                        <td className="border border-black py-1.5 px-2 text-center font-mono text-xs font-bold">
+                          {formatThaiPeriod(getTransactionBillingPeriod(tx)) || '-'}
+                        </td>
+                        <td className="border border-black py-1.5 px-2">
+                          {tx.fund_type === 'maintenance_fund' ? 'กองทุนซ่อมบำรุง' : 'กองทุนดำเนินงาน'}
+                        </td>
+                        <td className="border border-black py-1.5 px-2">
+                          <div className="font-bold">{tx.category}</div>
+                          {tx.note && tx.note !== tx.category && (
+                            <div className="text-xs text-neutral-700">{tx.note}</div>
+                          )}
+                        </td>
+                        <td className="border border-black py-1.5 px-2 text-right font-mono font-bold">
+                          {formatMoney(Number(tx.amount))}
+                        </td>
+                        <td className="border border-black py-1.5 px-2 text-center">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-xs ${
+                              tx.is_paid !== false ? t.statusPillPaid : t.statusPillUnpaid
+                            }`}
+                          >
+                            {tx.is_paid !== false ? '✓ จ่ายแล้ว' : '⏳ รอจ่าย'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {/* Priority Arrears Highlight Box (NO room type column) */}
+            <div className={`rounded-xl p-4 space-y-2.5 ${t.highlightAlertBox}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black pb-1.5">
+                <h3 className="section-title text-base font-extrabold">
+                  3. [!] สรุปเฉพาะห้องที่มียอดค้างชำระ / จ่ายไม่ครบ ({priorityArrearsRows.length} ห้อง)
+                </h3>
+                <span className="text-xs font-bold">เรียงจากยอดค้างมากไปน้อยเพื่อสะดวกต่อการติดตาม</span>
+              </div>
+              {priorityArrearsRows.length === 0 ? (
+                <div className="p-3 bg-white border border-black rounded-lg text-center text-sm font-bold text-black">
+                  ✓ ทุกห้องชุดชำระครบถ้วน ไม่มียอดค้างชำระ
+                </div>
+              ) : (
+                <table className="a4-report-table w-full border-collapse border-2 border-black text-sm bg-white text-black">
+                  <thead>
+                    <tr className={t.tableHead}>
+                      <th className="border border-black py-2 px-2.5 text-left">ห้องชุด</th>
+                      <th className="border border-black py-2 px-2.5 text-left">สถานะห้อง / หมายเหตุ</th>
+                      <th className="border border-black py-2 px-2.5 text-center">ค้างชำระ</th>
+                      <th className="border border-black py-2 px-2.5 text-right">ยอดค้างสุทธิ (บาท)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {priorityArrearsRows.map((row) => (
+                      <tr key={row.room.room_no} className={t.zebraRow}>
+                        <td className="border border-black py-2 px-2.5 font-mono font-extrabold">
+                          [!] {formatRoomNo(row.room.room_no)}
+                        </td>
+                        <td className="border border-black py-2 px-2.5">
+                          <span className={row.room.status !== 'ปกติ' ? 'underline font-bold' : ''}>
+                            {row.room.status}
+                          </span>
+                          {row.partialPaidAmt > 0 && (
+                            <div className="text-xs font-bold">
+                              ◐ จ่ายแล้วบางส่วน {formatMoney(row.partialPaidAmt)} บ.
+                            </div>
+                          )}
+                        </td>
+                        <td className="border border-black py-2 px-2.5 text-center font-mono font-bold">
+                          {row.unpaidCount} งวด
+                        </td>
+                        <td className="border border-black py-2 px-2.5 text-right font-mono font-extrabold">
+                          {formatMoney(row.totalArrears)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {/* Full Room Annual Payment History Table (NO room type column, NO black ink blobs) */}
+            <div className="space-y-2 pt-2 border-t-2 border-black">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="section-title text-base font-extrabold text-black">
+                  4. ตารางประวัติการชำระเงินรายปี ครบทุกห้องชุด ({rooms.length} ห้องชุด)
+                </h3>
+                <div className="flex flex-wrap items-center gap-3 text-xs font-bold">
+                  <span>[✓] ชำระครบไม่มียอดค้าง</span>
+                  <span>[!] มียอดค้างชำระ หรือสถานะพิเศษ</span>
+                </div>
+              </div>
+
+              <table className="a4-report-table w-full border-collapse border-2 border-black text-sm text-black">
                 <thead>
-                  <tr className="bg-neutral-200 text-black">
-                    <th className="border border-black py-1.5 px-2 text-left">ห้องชุด</th>
-                    <th className="border border-black py-1.5 px-2 text-left">ประเภท</th>
-                    <th className="border border-black py-1.5 px-2 text-center">สถานะห้อง</th>
-                    <th className="border border-black py-1.5 px-2 text-center">รอบที่ชำระแล้ว</th>
-                    <th className="border border-black py-1.5 px-2 text-center">รอบที่ค้างชำระ</th>
-                    <th className="border border-black py-1.5 px-2 text-right">เครดิตสมทบคงเหลือ</th>
-                    <th className="border border-black py-1.5 px-2 text-right">ยอดค้างชำระสะสม (บาท)</th>
+                  <tr className={t.tableHead}>
+                    <th className="border border-black py-2 px-2.5 text-left">ห้องชุด</th>
+                    <th className="border border-black py-2 px-2.5 text-center">สถานะห้อง</th>
+                    <th className="border border-black py-2 px-2.5 text-center">ชำระแล้ว</th>
+                    <th className="border border-black py-2 px-2.5 text-center">ค้างชำระ</th>
+                    <th className="border border-black py-2 px-2.5 text-right">เครดิตสมทบคงเหลือ</th>
+                    <th className="border border-black py-2 px-2.5 text-right">ยอดค้างสุทธิ (บาท)</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {rooms.map((room) => {
-                    const rLogs = logsByRoom[room.room_no] || (logMap[room.room_no] ? [logMap[room.room_no]] : []);
-                    const paidCount = rLogs.filter((l) => l.is_paid).length;
-                    const unpaidCount = rLogs.filter((l) => !l.is_paid).length;
-                    const currentUnpaidAmt = rLogs
-                      .filter((l) => !l.is_paid)
-                      .reduce((s, l) => s + Math.max(0, (Number(l.total_amount) || 0) - getLogPaidAmount(l)), 0);
-                    const totalArrears = (Number(room.outstanding_balance) || 0) + currentUnpaidAmt;
-                    const hasIssueOrArrears =
-                      totalArrears > 0 || unpaidCount > 0 || (room.status && room.status !== 'ปกติ');
+                  {annualRoomRows.map((row) => {
+                    const rowCls = row.hasIssueOrArrears
+                      ? bw
+                        ? 'bg-neutral-200 font-bold'
+                        : 'bg-rose-50/70 font-bold'
+                      : t.zebraRow;
 
                     return (
-                      <tr
-                        key={room.room_no}
-                        className={hasIssueOrArrears ? 'bg-neutral-200 font-bold' : 'bg-white'}
-                      >
-                        <td
-                          className={`border border-black py-1 px-2 font-bold font-mono ${
-                            hasIssueOrArrears ? 'bg-neutral-900 text-white' : 'text-black'
-                          }`}
-                        >
-                          {hasIssueOrArrears
-                            ? `⚠ ${formatRoomNo(room.room_no)}`
-                            : formatRoomNo(room.room_no)}
-                        </td>
-                        <td className="border border-black py-1 px-2">{room.room_type}</td>
-                        <td
-                          className={`border border-black py-1 px-2 text-center ${
-                            room.status !== 'ปกติ' ? 'underline font-extrabold' : ''
-                          }`}
-                        >
-                          {room.status}
-                        </td>
-                        <td className="border border-black py-1 px-2 text-center font-mono">
-                          {paidCount} งวด
+                      <tr key={row.room.room_no} className={rowCls}>
+                        <td className="border border-black py-1.5 px-2.5 font-mono font-bold">
+                          {row.hasIssueOrArrears
+                            ? `[!] ${formatRoomNo(row.room.room_no)}`
+                            : `✓ ${formatRoomNo(row.room.room_no)}`}
                         </td>
                         <td
-                          className={`border border-black py-1 px-2 text-center font-mono ${
-                            unpaidCount > 0 ? 'font-extrabold underline' : ''
+                          className={`border border-black py-1.5 px-2.5 text-center ${
+                            row.room.status !== 'ปกติ' ? 'underline font-extrabold' : ''
                           }`}
                         >
-                          {unpaidCount > 0 ? `ค้าง ${unpaidCount} งวด` : '0 งวด'}
+                          {row.room.status}
                         </td>
-                        <td className="border border-black py-1 px-2 text-right font-mono">
-                          {(Number(room.contribution_credit) || 0).toLocaleString()}
+                        <td className="border border-black py-1.5 px-2.5 text-center font-mono">
+                          {row.paidCount} งวด
                         </td>
                         <td
-                          className={`border border-black py-1 px-2 text-right font-mono font-bold ${
-                            totalArrears > 0 ? 'bg-neutral-900 text-white' : 'text-black'
+                          className={`border border-black py-1.5 px-2.5 text-center font-mono ${
+                            row.unpaidCount > 0 ? 'font-extrabold underline' : ''
                           }`}
                         >
-                          {totalArrears > 0
-                            ? `⚠ ${totalArrears.toLocaleString('th-TH', { minimumFractionDigits: 2 })}`
-                            : '-'}
+                          {row.unpaidCount > 0 ? `ค้าง ${row.unpaidCount} งวด` : '0 งวด'}
+                        </td>
+                        <td className="border border-black py-1.5 px-2.5 text-right font-mono">
+                          {(Number(row.room.contribution_credit) || 0).toLocaleString('th-TH')}
+                        </td>
+                        <td className="border border-black py-1.5 px-2.5 text-right font-mono font-extrabold">
+                          {row.totalArrears > 0 ? formatMoney(row.totalArrears) : '-'}
                         </td>
                       </tr>
                     );
@@ -845,18 +1460,23 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
               </table>
             </div>
           </div>
-        )
-      )}
+        )}
 
-        {/* Signature Footer for Noticeboard */}
-        <div className="print-avoid-break pt-6 grid grid-cols-2 gap-8 text-center text-xs text-black border-t border-neutral-300 mt-4">
+        {/* Signature Footer */}
+        <div className="print-avoid-break pt-6 mt-4 border-t-2 border-neutral-400 grid grid-cols-1 sm:grid-cols-2 print-grid-2 gap-8 text-center text-sm text-black">
           <div>
-            <p>ลงชื่อ ............................................................ ผู้จัดทำรายงาน</p>
-            <p className="text-neutral-700 mt-1">(บริษัท โอเอสดี ซัน ทีอาร์พี กรุ๊ป จำกัด)</p>
+            <p className="font-medium">
+              ลงชื่อ ............................................................ ผู้จัดทำรายงาน
+            </p>
+            <p className="text-xs text-neutral-700 mt-1">(บริษัท โอเอสดี ซัน ทีอาร์พี กรุ๊ป จำกัด)</p>
           </div>
           <div>
-            <p>ลงชื่อ ............................................................ ผู้ตรวจรับรายงาน</p>
-            <p className="text-neutral-700 mt-1">(ผู้จัดการนิติบุคคล / คณะกรรมการนิติบุคคลฯ)</p>
+            <p className="font-medium">
+              ลงชื่อ ............................................................ ผู้ตรวจรับรายงาน
+            </p>
+            <p className="text-xs text-neutral-700 mt-1">
+              (ผู้จัดการนิติบุคคล / คณะกรรมการนิติบุคคลฯ)
+            </p>
           </div>
         </div>
       </div>
