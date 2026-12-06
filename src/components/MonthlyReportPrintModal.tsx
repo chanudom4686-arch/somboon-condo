@@ -1468,7 +1468,7 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
             <p className="font-medium">
               ลงชื่อ ............................................................ ผู้จัดทำรายงาน
             </p>
-            <p className="text-xs text-neutral-700 mt-1">(บริษัท โอเอสดี ซัน ทีอาร์พี กรุ๊ป จำกัด)</p>
+            <p className="text-xs text-neutral-700 mt-1">(วชิรดา เจ้าหน้าที่ทำระบบ)</p>
           </div>
           <div>
             <p className="font-medium">
