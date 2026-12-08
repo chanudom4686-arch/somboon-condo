@@ -3,6 +3,10 @@
     {
       "path": "/api/keep-alive",
       "schedule": "0 3 * * *"
+    },
+    {
+      "path": "/api/cron/sync-late-fees",
+      "schedule": "0 2 * * *"
     }
   ]
 }

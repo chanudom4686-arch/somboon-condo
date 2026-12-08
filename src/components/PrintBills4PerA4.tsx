@@ -5,7 +5,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { BillCalculationResult, CondoConfig, Room, MeterLog } from '@/types/condo';
-import { generateReceiptNo } from '@/utils/billing';
+import { generateReceiptNo, getLogPaymentSummary } from '@/utils/billing';
 
 interface PrintBillsProps {
   bills: BillCalculationResult[];
@@ -65,6 +65,8 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
     preselectedRoomNos.length === 0
   );
   const [onlySelected, setOnlySelected] = useState<boolean>(preselectedRoomNos.length > 0);
+  const [onlyUnpaid, setOnlyUnpaid] = useState<boolean>(false);
+  const [onlyNoLine, setOnlyNoLine] = useState<boolean>(false);
   const [roomSearch, setRoomSearch] = useState<string>('');
 
   const roomMap = useMemo(() => {
@@ -77,20 +79,25 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
 
   const filteredBills = useMemo(() => {
     return bills.filter((b) => {
-      if (onlySelected && preselectedRoomNos.length > 0) {
-        return preselectedRoomNos.includes(b.room_no);
+      if (onlySelected && preselectedRoomNos.length > 0 && !preselectedRoomNos.includes(b.room_no)) {
+        return false;
       }
 
       const r = roomMap[b.room_no];
-      if (excludeProblemRooms && r && r.status && r.status !== 'ปกติ') {
+      if (!onlySelected && excludeProblemRooms && r && r.status && r.status !== 'ปกติ') {
         return false;
+      }
+
+      if (docType === 'invoice') {
+        if (onlyUnpaid && logMap[b.room_no]?.is_paid) return false;
+        if (onlyNoLine && r?.line_user_id) return false;
       }
 
       if (docType === 'receipt' && preselectedRoomNos.length === 0) {
         if (!logMap[b.room_no]?.is_paid) return false;
       }
 
-      if (roomSearch.trim() !== '') {
+      if (!onlySelected && roomSearch.trim() !== '') {
         const q = roomSearch.trim();
         if (!b.room_no.includes(q) && !b.formatted_room.includes(q)) {
           return false;
@@ -98,7 +105,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
       }
       return true;
     });
-  }, [bills, roomMap, logMap, docType, excludeProblemRooms, onlySelected, preselectedRoomNos, roomSearch]);
+  }, [bills, roomMap, logMap, docType, excludeProblemRooms, onlySelected, onlyUnpaid, onlyNoLine, preselectedRoomNos, roomSearch]);
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm overflow-y-auto print:static print:inset-auto print:z-auto print:bg-white print:overflow-visible print:backdrop-blur-none">
@@ -137,6 +144,33 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
               />
               <span>เฉพาะห้องที่เลือก ({preselectedRoomNos.length} ห้อง)</span>
             </label>
+          )}
+
+          {docType === 'invoice' && (
+            <>
+              <label className="flex items-center gap-1.5 bg-amber-50 border border-amber-300 text-amber-900 px-3 py-1.5 rounded-lg cursor-pointer font-bold">
+                <input
+                  type="checkbox"
+                  checked={onlyUnpaid}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setOnlyUnpaid(checked);
+                    if (checked) setExcludeProblemRooms(false);
+                  }}
+                  className="rounded text-amber-700"
+                />
+                <span>⏳ เฉพาะยังไม่ชำระ</span>
+              </label>
+              <label className="flex items-center gap-1.5 bg-rose-50 border border-rose-300 text-rose-900 px-3 py-1.5 rounded-lg cursor-pointer font-bold">
+                <input
+                  type="checkbox"
+                  checked={onlyNoLine}
+                  onChange={(e) => setOnlyNoLine(e.target.checked)}
+                  className="rounded text-rose-700"
+                />
+                <span>📵 เฉพาะไม่มี LINE</span>
+              </label>
+            </>
           )}
 
           {!onlySelected && (
@@ -251,6 +285,9 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                 const bankAccNo = config.BANK_ACCOUNT_NO || 'xxx-x-xxxxx-x';
                 const bankAccName = config.BANK_ACCOUNT_NAME || 'นิติบุคคลอาคารชุด สมบูรณ์คอนโดทาวน์';
                 const isReceipt = docType === 'receipt';
+                const paySummary = getLogPaymentSummary(log, bill.total_amount);
+                const isPartialInvoice = !isReceipt && paySummary.status === 'partial';
+                const effectiveTotalForBox = isPartialInvoice ? paySummary.remainingAmount : bill.total_amount;
                 const docNo = isReceipt ? generateReceiptNo(bill.invoice_no, 1) : bill.invoice_no;
                 const customLineItems = getPrintableCustomItems(bill.special_items_note, bill.special_items);
                 const paidMethodLabel =
@@ -381,6 +418,12 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                               <td className="text-right font-mono">+{bill.outstanding_balance.toFixed(2)}</td>
                             </tr>
                           )}
+                          {isPartialInvoice && (
+                            <tr className="border-b border-neutral-300 font-semibold">
+                              <td className="py-0.5">ชำระแล้วบางส่วน / Partial Paid</td>
+                              <td className="text-right font-mono">-{paySummary.paidAmount.toFixed(2)}</td>
+                            </tr>
+                          )}
                         </tbody>
                       </table>
                     </div>
@@ -390,15 +433,23 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                       <div className="border-2 border-black bg-neutral-100 text-black p-2 rounded flex justify-between items-center mb-1.5">
                         <div>
                           <div className="text-[11px] font-bold text-black">
-                            {isReceipt ? 'ยอดรับชำระสุทธิ' : 'ยอดรวมที่ต้องชำระ'}
+                            {isReceipt
+                              ? 'ยอดรับชำระสุทธิ'
+                              : isPartialInvoice
+                              ? 'ยอดคงเหลือที่ต้องชำระ'
+                              : 'ยอดรวมที่ต้องชำระ'}
                           </div>
                           <div className="text-[9px] font-semibold text-neutral-700">
-                            {isReceipt ? 'TOTAL RECEIVED' : 'TOTAL AMOUNT DUE'}
+                            {isReceipt
+                              ? 'TOTAL RECEIVED'
+                              : isPartialInvoice
+                              ? 'REMAINING DUE'
+                              : 'TOTAL AMOUNT DUE'}
                           </div>
                         </div>
                         <div className="text-right">
                           <span className="text-lg font-extrabold text-black font-mono">
-                            {bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                            {effectiveTotalForBox.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
                           </span>
                           <span className="text-[10px] font-bold text-black ml-1">บาท/THB</span>
                         </div>

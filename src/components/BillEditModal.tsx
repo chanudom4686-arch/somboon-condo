@@ -6,7 +6,15 @@
 import React, { useState } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
 import { createClient } from '@/utils/supabase/client';
-import { formatRoomNo, calculateBill, calculateSuggestedLateFee } from '@/utils/billing';
+import {
+  formatRoomNo,
+  calculateBill,
+  calculateSuggestedLateFee,
+  calculateBillWithAutoLateFee,
+  isLateFeeManuallyLocked,
+  setLateFeeManualLockValue,
+  isNormalRoomStatus,
+} from '@/utils/billing';
 
 interface BillEditModalProps {
   room: Room;
@@ -106,7 +114,19 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
   const [newItemTitle, setNewItemTitle] = useState('');
   const [newItemAmountStr, setNewItemAmountStr] = useState('');
 
-  const [lateFeeStr, setLateFeeStr] = useState(String(meterLog ? Number(meterLog.late_fee) || 0 : 0));
+  const initialEffectiveLateFee = calculateBillWithAutoLateFee(
+    room,
+    meterLog,
+    period,
+    config,
+    new Date()
+  ).bill.late_fee;
+  const [isLateFeeLocked, setIsLateFeeLocked] = useState<boolean>(() =>
+    isLateFeeManuallyLocked(config, period, room.room_no)
+  );
+  const [lateFeeEditedByAdmin, setLateFeeEditedByAdmin] = useState<boolean>(false);
+
+  const [lateFeeStr, setLateFeeStr] = useState(String(initialEffectiveLateFee));
   const [outstandingStr, setOutstandingStr] = useState(String(Number(room.outstanding_balance) || 0));
 
   const [isSaving, setIsSaving] = useState(false);
@@ -273,6 +293,25 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
         .eq('room_no', room.room_no);
 
       if (roomErr) throw roomErr;
+
+      // Sync manual late fee lock state if changed
+      const shouldLock = isLateFeeLocked || lateFeeEditedByAdmin;
+      if (shouldLock !== isLateFeeManuallyLocked(config, period, room.room_no)) {
+        const nextLocksJson = setLateFeeManualLockValue(
+          config.LATE_FEE_MANUAL_LOCKS,
+          period,
+          room.room_no,
+          shouldLock
+        );
+        await supabase.from('condo_config').upsert(
+          {
+            key: 'LATE_FEE_MANUAL_LOCKS',
+            value: nextLocksJson,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'key' }
+        );
+      }
 
       // Batch sync items/discount to other rooms owned by this owner
       if (syncToAllOwnerRooms && otherOwnerRooms.length > 0) {
@@ -712,24 +751,61 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
           {/* 4. Late Fee & Outstanding Balance */}
           <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-slate-600 font-bold block text-xs">3. เบี้ยปรับชำระล่าช้า (บาท)</label>
-                {suggested.totalSuggestedLateFee > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
+                <div className="flex items-center gap-1.5">
+                  <label className="text-slate-600 font-bold block text-xs">3. เบี้ยปรับชำระล่าช้า (บาท)</label>
+                  {!isNormalRoomStatus(room.status) ? (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-semibold">
+                      ℹ️ ห้องสถานะพิเศษ (ไม่คิดอัตโนมัติ)
+                    </span>
+                  ) : isLateFeeLocked || lateFeeEditedByAdmin ? (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">
+                      🔒 ล็อคค่าปรับโดยแอดมิน
+                    </span>
+                  ) : (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">
+                      🤖 ค่าปรับอัตโนมัติ (09:00 น.)
+                    </span>
+                  )}
+                </div>
+                {(isLateFeeLocked || lateFeeEditedByAdmin) && isNormalRoomStatus(room.status) ? (
                   <button
                     type="button"
-                    onClick={() => setLateFeeStr(String(suggested.totalSuggestedLateFee))}
-                    className="text-[10px] bg-amber-600 hover:bg-amber-700 text-white font-bold px-2 py-0.5 rounded shadow-xs transition"
-                    title={`สูตร: ${suggested.formulaExplanation}`}
+                    onClick={() => {
+                      setIsLateFeeLocked(false);
+                      setLateFeeEditedByAdmin(false);
+                      setLateFeeStr(String(suggested.totalSuggestedLateFee));
+                    }}
+                    className="text-[10px] bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-2 py-0.5 rounded shadow-xs transition"
+                    title={`ปลดล็อคกลับเป็นค่าปรับอัตโนมัติ (${suggested.formulaExplanation})`}
                   >
-                    💡 ใช้ยอดแนะนำ
+                    🔓 ปลดล็อคกลับเป็นอัตโนมัติ ({suggested.totalSuggestedLateFee} บ.)
                   </button>
+                ) : (
+                  !isNormalRoomStatus(room.status) &&
+                  suggested.totalSuggestedLateFee > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLateFeeStr(String(suggested.totalSuggestedLateFee));
+                        setLateFeeEditedByAdmin(true);
+                      }}
+                      className="text-[10px] bg-amber-600 hover:bg-amber-700 text-white font-bold px-2 py-0.5 rounded shadow-xs transition"
+                      title={`สูตร: ${suggested.formulaExplanation}`}
+                    >
+                      💡 ใช้ยอดแนะนำ
+                    </button>
+                  )
                 )}
               </div>
               <input
                 type="number"
                 step="any"
                 value={lateFeeStr}
-                onChange={(e) => setLateFeeStr(e.target.value)}
+                onChange={(e) => {
+                  setLateFeeStr(e.target.value);
+                  setLateFeeEditedByAdmin(true);
+                }}
                 className="w-full border rounded-lg p-2 font-mono font-bold bg-white text-red-600"
               />
               {suggested.totalSuggestedLateFee > 0 && (

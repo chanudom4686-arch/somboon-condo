@@ -6,7 +6,12 @@
 import React, { useState, useMemo } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
 import { createClient } from '@/utils/supabase/client';
-import { formatRoomNo, calculateBill, generateReceiptNo } from '@/utils/billing';
+import {
+  formatRoomNo,
+  calculateBillWithAutoLateFee,
+  generateReceiptNo,
+  getLogPaymentSummary,
+} from '@/utils/billing';
 
 interface MultiRoomPayModalProps {
   rooms: Room[];
@@ -80,33 +85,19 @@ export const MultiRoomPayModal: React.FC<MultiRoomPayModalProps> = ({
   // Calculate bills for selected owner's rooms
   const roomBills = useMemo(() => {
     if (!selectedOwner) return [];
+    const nowDate = new Date();
     return selectedOwner.rooms.map((room) => {
       const log = logMap[room.room_no];
-      const prevM = log ? Number(log.prev_meter) : Number(room.latest_meter) || 0;
-      const currM = log ? Number(log.curr_meter) : prevM;
-      const lateFee = log ? Number(log.late_fee) || 0 : 0;
-      const bill = calculateBill(
-        room,
-        currM,
-        period,
-        config,
-        log ? Number(log.special_items) || 0 : 0,
-        log?.special_items_note || log?.note || '',
-        Number(room.outstanding_balance) || 0,
-        prevM,
-        lateFee,
-        log && log.contribution_deducted !== undefined && log.contribution_deducted !== null
-          ? Number(log.contribution_deducted)
-          : 0
-      );
-      const isPaid = !!log?.is_paid;
-      return { room, log, bill, isPaid };
+      const { bill } = calculateBillWithAutoLateFee(room, log, period, config, nowDate);
+      const paySummary = getLogPaymentSummary(log, bill.total_amount);
+      const isPaid = paySummary.status === 'paid';
+      return { room, log, bill, isPaid, remainingAmount: paySummary.remainingAmount, paySummary };
     });
   }, [selectedOwner, logMap, period, config]);
 
   // Calculate sum of checked rooms
   const checkedBills = roomBills.filter((rb) => selectedRoomNos.includes(rb.room.room_no));
-  const totalAmountDue = checkedBills.reduce((s, rb) => s + rb.bill.total_amount, 0);
+  const totalAmountDue = checkedBills.reduce((s, rb) => s + rb.remainingAmount, 0);
 
   const [amountStr, setAmountStr] = useState<string>(String(totalAmountDue));
   const [paymentMethod, setPaymentMethod] = useState<'โอนเงิน' | 'เงินสด'>('โอนเงิน');
@@ -277,7 +268,7 @@ export const MultiRoomPayModal: React.FC<MultiRoomPayModalProps> = ({
                 </span>
               </div>
               <div className="divide-y divide-slate-100 max-h-48 overflow-y-auto">
-                {roomBills.map(({ room, bill, isPaid }) => {
+                {roomBills.map(({ room, bill, isPaid, remainingAmount, paySummary }) => {
                   const isChecked = selectedRoomNos.includes(room.room_no);
                   return (
                     <label
@@ -310,16 +301,21 @@ export const MultiRoomPayModal: React.FC<MultiRoomPayModalProps> = ({
                       </div>
                       <div className="text-right">
                         <span className="font-mono font-bold text-slate-800 block text-xs">
-                          {bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                          {(paySummary.status === 'partial' ? remainingAmount : bill.total_amount).toLocaleString('th-TH', {
+                            minimumFractionDigits: 2,
+                          })}{' '}
+                          บ.
                         </span>
                         <span
                           className={`text-[9.5px] px-1.5 py-0.2 rounded font-semibold ${
                             isPaid
                               ? 'bg-emerald-100 text-emerald-800'
+                              : paySummary.status === 'partial'
+                              ? 'bg-orange-100 text-orange-800'
                               : 'bg-amber-100 text-amber-800'
                           }`}
                         >
-                          {isPaid ? '✓ ชำระแล้ว' : '⏳ รอชำระ'}
+                          {isPaid ? '✓ ชำระแล้ว' : paySummary.status === 'partial' ? '🟡 ชำระบางส่วน' : '⏳ รอชำระ'}
                         </span>
                       </div>
                     </label>

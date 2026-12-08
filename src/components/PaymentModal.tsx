@@ -6,7 +6,19 @@
 import React, { useState, useRef } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
 import { createClient } from '@/utils/supabase/client';
-import { formatRoomNo, generateReceiptNo, calculateBill, isPeriodPastDue, calculateSuggestedLateFee, getPrintableCustomItems, getLogPaidAmount } from '@/utils/billing';
+import {
+  formatRoomNo,
+  generateReceiptNo,
+  calculateBill,
+  isPeriodPastDue,
+  calculateSuggestedLateFee,
+  calculateBillWithAutoLateFee,
+  getPrintableCustomItems,
+  getLogPaidAmount,
+  isLateFeeManuallyLocked,
+  setLateFeeManualLockValue,
+  isNormalRoomStatus,
+} from '@/utils/billing';
 import { DEFAULT_LINE_TEMPLATES, renderTemplatePrimaryText } from '@/utils/lineTemplates';
 import { toPng } from 'html-to-image';
 
@@ -37,12 +49,19 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
   const prevM = meterLog ? Number(meterLog.prev_meter) : Number(room.latest_meter) || 0;
   const currM = meterLog ? Number(meterLog.curr_meter) : prevM;
-  const initialLateFee = meterLog ? Number(meterLog.late_fee) || 0 : 0;
+  const initialLateFee = calculateBillWithAutoLateFee(
+    room,
+    meterLog,
+    period,
+    config,
+    new Date()
+  ).bill.late_fee;
 
   const [isLatePayment, setIsLatePayment] = useState<boolean>(
-    meterLog?.is_late_payment !== undefined ? !!meterLog.is_late_payment : autoPastDue
+    meterLog?.is_late_payment !== undefined ? !!meterLog.is_late_payment : autoPastDue || initialLateFee > 0
   );
   const [lateFeeStr, setLateFeeStr] = useState<string>(String(initialLateFee));
+  const [lateFeeEditedByAdmin, setLateFeeEditedByAdmin] = useState<boolean>(false);
 
   const currentLateFee = Math.max(0, parseFloat(lateFeeStr) || 0);
 
@@ -97,6 +116,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   // Sync amountStr when lateFee changes
   const handleLateFeeChange = (val: string) => {
     setLateFeeStr(val);
+    setLateFeeEditedByAdmin(true);
     const lf = Math.max(0, parseFloat(val) || 0);
     const updatedBill = calculateBill(
       room,
@@ -176,6 +196,24 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         );
 
       if (logErr) throw logErr;
+
+      // If admin manually adjusted late fee during a partial payment, lock it so daily sync won't overwrite
+      if (
+        !willBeFullyPaid &&
+        lateFeeEditedByAdmin &&
+        isNormalRoomStatus(room.status) &&
+        currentLateFee !== suggested.totalSuggestedLateFee &&
+        !isLateFeeManuallyLocked(config, period, room.room_no)
+      ) {
+        await supabase.from('condo_config').upsert(
+          {
+            key: 'LATE_FEE_MANUAL_LOCKS',
+            value: setLateFeeManualLockValue(config.LATE_FEE_MANUAL_LOCKS, period, room.room_no, true),
+            updated_at: nowIso,
+          },
+          { onConflict: 'key' }
+        );
+      }
 
       // 2. If overpaid, add excess to prepaid_credit
       if (isOverpaid && overpaidAmount > 0) {

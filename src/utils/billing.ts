@@ -1,7 +1,7 @@
 // Billing calculation and formatting utilities
-// Version 2.20 - formatConsolidatedBillText, Bilingual Consolidated Billing Engine, Multi-room Calculations
+// Version 2.30 - Auto Late Fee (09:00 AM Bangkok, Single 50/Paired 100 THB/day + 2% Compound), Manual Locks & Unified Calculation
 
-import { Room, CondoConfig, BillCalculationResult } from '../types/condo';
+import { Room, MeterLog, CondoConfig, BillCalculationResult } from '../types/condo';
 
 export interface SuggestedLateFeeResult {
   daysLate: number;
@@ -14,9 +14,70 @@ export interface SuggestedLateFeeResult {
   formulaExplanation: string;
 }
 
+export interface EffectiveLateFeeResult {
+  lateFee: number;
+  isAutoApplied: boolean;
+  isManualLocked: boolean;
+  suggested: SuggestedLateFeeResult | null;
+}
+
+export function isPairedRoom(room: Pick<Room, 'room_no' | 'room_type'>): boolean {
+  const rn = (room.room_no || '').trim();
+  const rt = (room.room_type || '').trim();
+  return rn.includes('-') || rt.includes('ห้องคู่');
+}
+
+export function isNormalRoomStatus(status?: string | null): boolean {
+  const s = (status || '').trim();
+  return !s || s === 'ปกติ' || s.toLowerCase() === 'normal';
+}
+
+export function getLateFeeLockKey(period: string, roomNo: string): string {
+  return `${period}:${roomNo}`;
+}
+
+export function parseLateFeeManualLocks(raw?: string | null): Record<string, boolean> {
+  if (!raw || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, boolean>;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+export function isLateFeeManuallyLocked(
+  config: Partial<CondoConfig>,
+  period: string,
+  roomNo: string
+): boolean {
+  const locks = parseLateFeeManualLocks(config.LATE_FEE_MANUAL_LOCKS);
+  return locks[getLateFeeLockKey(period, roomNo)] === true;
+}
+
+export function setLateFeeManualLockValue(
+  raw: string | undefined | null,
+  period: string,
+  roomNo: string,
+  locked: boolean
+): string {
+  const locks = { ...parseLateFeeManualLocks(raw) };
+  const key = getLateFeeLockKey(period, roomNo);
+  if (locked) {
+    locks[key] = true;
+  } else {
+    delete locks[key];
+  }
+  return JSON.stringify(locks);
+}
+
 // Calculate recommended late fee based on rule:
-// 1. Paid after 5th of month: 50 THB/day per room.
-// 2. Rollover unpaid past 5th of next periods: +2% compound interest on balance + 50 THB/day.
+// 1. Starts on (dueDay + 1) at 09:00 Asia/Bangkok (UTC+7 = 02:00 UTC), adding dailyRate every 09:00 AM.
+//    Single room: 50 THB/day; Paired room: 100 THB/day (2 * 50 THB).
+// 2. Rollover unpaid past 5th of next periods: +2% compound interest on balance + daily fee.
 export function calculateSuggestedLateFee(
   room: Room,
   period: string, // e.g. "2026-11"
@@ -24,10 +85,12 @@ export function calculateSuggestedLateFee(
   baseAmount = 0,
   targetDate?: Date
 ): SuggestedLateFeeResult {
+  const paired = isPairedRoom(room);
+  const dailyRate = paired ? 100 : 50;
+  const monthlyRate = 0.02; // 2% compound per rollover period past 5th
+
   try {
     const dueDay = Number(config.BILL_DUE_DAY) || 5;
-    const dailyRate = 50; // 50 THB/day per room
-    const monthlyRate = 0.02; // 2% compound per rollover period past 5th
 
     const [pYearStr, pMonthStr] = (period || '').split('-');
     const pYear = parseInt(pYearStr, 10);
@@ -45,20 +108,15 @@ export function calculateSuggestedLateFee(
       };
     }
 
-    const nowBkkStr = (targetDate || new Date()).toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }); // YYYY-MM-DD
-    const [cYearStr, cMonthStr, cDayStr] = nowBkkStr.split('-');
-    const cYear = parseInt(cYearStr, 10);
-    const cMonth = parseInt(cMonthStr, 10);
-    const cDay = parseInt(cDayStr, 10);
+    // 09:00 Asia/Bangkok (UTC+7) on (dueDay + 1) == 02:00 UTC
+    const firstPenaltyEpochMs = Date.UTC(pYear, pMonth - 1, dueDay + 1, 2, 0, 0);
+    const nowMs = (targetDate || new Date()).getTime();
 
-    const monthDiff = (cYear - pYear) * 12 + (cMonth - pMonth);
-    const dueDateMidnight = new Date(Date.UTC(pYear, pMonth - 1, dueDay));
-    const currentDateMidnight = new Date(Date.UTC(cYear, cMonth - 1, cDay));
-
-    const diffMs = currentDateMidnight.getTime() - dueDateMidnight.getTime();
-    const daysLate = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
-
-    if (daysLate === 0) {
+    if (nowMs < firstPenaltyEpochMs) {
+      const startCutoff = new Date(firstPenaltyEpochMs);
+      const startDay = String(startCutoff.getUTCDate()).padStart(2, '0');
+      const startMonth = String(startCutoff.getUTCMonth() + 1).padStart(2, '0');
+      const startYear = startCutoff.getUTCFullYear();
       return {
         daysLate: 0,
         dailyRate,
@@ -67,16 +125,21 @@ export function calculateSuggestedLateFee(
         rolloverInterestRate: monthlyRate,
         rolloverInterestFee: 0,
         totalSuggestedLateFee: 0,
-        formulaExplanation: `ยังไม่พ้นกำหนดชำระ (ครบกำหนดวันที่ ${String(dueDay).padStart(2, '0')}/${String(pMonth).padStart(2, '0')}/${pYear})`,
+        formulaExplanation: `ยังไม่พ้นกำหนดชำระ (เริ่มคิดค่าปรับวันที่ ${startDay}/${startMonth}/${startYear} เวลา 09:00 น.)`,
       };
     }
 
+    const daysLate = Math.floor((nowMs - firstPenaltyEpochMs) / (1000 * 60 * 60 * 24)) + 1;
     const dailyFeeTotal = daysLate * dailyRate;
 
-    let rolloverMonths = 0;
-    if (monthDiff > 0) {
-      rolloverMonths = cDay > dueDay ? monthDiff : Math.max(0, monthDiff - 1);
-    }
+    // Shift by -2 hours so 09:00 BKK (02:00 UTC) aligns with 00:00 UTC for calendar rollover month comparison
+    const shifted = new Date(nowMs - 2 * 60 * 60 * 1000);
+    const cYear = shifted.getUTCFullYear();
+    const cMonth = shifted.getUTCMonth() + 1;
+    const cDay = shifted.getUTCDate();
+
+    const monthDiff = (cYear - pYear) * 12 + (cMonth - pMonth);
+    const rolloverMonths = monthDiff > 0 ? (cDay > dueDay ? monthDiff : Math.max(0, monthDiff - 1)) : 0;
 
     let rolloverInterestFee = 0;
     const principal = Math.max(0, baseAmount + (Number(room.outstanding_balance) || 0));
@@ -87,7 +150,7 @@ export function calculateSuggestedLateFee(
 
     const totalSuggestedLateFee = Math.round(dailyFeeTotal + rolloverInterestFee);
 
-    let formulaExplanation = `เกินกำหนด ${daysLate} วัน × 50 บ. = ${dailyFeeTotal.toLocaleString()} บ.`;
+    let formulaExplanation = `เกินกำหนด ${daysLate} วัน × ${dailyRate} บ.${paired ? ' (ห้องคู่)' : ''} = ${dailyFeeTotal.toLocaleString()} บ.`;
     if (rolloverMonths > 0 && rolloverInterestFee > 0) {
       formulaExplanation += ` + ดอกเบี้ยค้างยกยอด ${rolloverMonths} รอบ (2% ทบต้น) = +${rolloverInterestFee.toLocaleString()} บ.`;
     }
@@ -106,15 +169,124 @@ export function calculateSuggestedLateFee(
     console.error('Error calculating late fee:', err);
     return {
       daysLate: 0,
-      dailyRate: 50,
+      dailyRate,
       dailyFeeTotal: 0,
       rolloverMonths: 0,
-      rolloverInterestRate: 0.02,
+      rolloverInterestRate: monthlyRate,
       rolloverInterestFee: 0,
       totalSuggestedLateFee: 0,
       formulaExplanation: 'เกิดข้อผิดพลาดในการคำนวณค่าปรับ',
     };
   }
+}
+
+export function resolveEffectiveLateFee(
+  room: Room,
+  log: Partial<MeterLog> | null | undefined,
+  period: string,
+  config: Partial<CondoConfig>,
+  baseAmountExcludingOutstanding: number,
+  nowDate?: Date | null
+): EffectiveLateFeeResult {
+  const storedLateFee = log ? Math.max(0, Number(log.late_fee) || 0) : 0;
+  const isManualLocked = isLateFeeManuallyLocked(config, period, room.room_no);
+
+  if (log?.is_paid) {
+    return { lateFee: storedLateFee, isAutoApplied: false, isManualLocked, suggested: null };
+  }
+
+  if (!isNormalRoomStatus(room.status)) {
+    return { lateFee: storedLateFee, isAutoApplied: false, isManualLocked, suggested: null };
+  }
+
+  if (isManualLocked) {
+    return {
+      lateFee: storedLateFee,
+      isAutoApplied: false,
+      isManualLocked: true,
+      suggested: nowDate
+        ? calculateSuggestedLateFee(room, period, config, baseAmountExcludingOutstanding, nowDate)
+        : null,
+    };
+  }
+
+  if (!nowDate) {
+    return { lateFee: storedLateFee, isAutoApplied: false, isManualLocked: false, suggested: null };
+  }
+
+  const suggested = calculateSuggestedLateFee(room, period, config, baseAmountExcludingOutstanding, nowDate);
+  return {
+    lateFee: suggested.totalSuggestedLateFee,
+    isAutoApplied: suggested.totalSuggestedLateFee > 0,
+    isManualLocked: false,
+    suggested,
+  };
+}
+
+export function calculateBillWithAutoLateFee(
+  room: Room,
+  log: Partial<MeterLog> | null | undefined,
+  period: string,
+  config: Partial<CondoConfig>,
+  nowDate?: Date | null,
+  options?: { outstandingBalanceOverride?: number; includeRoomOutstanding?: boolean }
+): { bill: BillCalculationResult; lateFeeInfo: EffectiveLateFeeResult } {
+  const prevM = log ? Number(log.prev_meter) : Number(room.latest_meter) || 0;
+  const currM = log ? Number(log.curr_meter) : prevM;
+  const specialItems = log ? Number(log.special_items) || 0 : 0;
+  const specialNote = log?.special_items_note || log?.note || '';
+  const contribDeduct =
+    log && log.contribution_deducted !== undefined && log.contribution_deducted !== null
+      ? Number(log.contribution_deducted)
+      : 0;
+
+  const includeRoomOutstanding = options?.includeRoomOutstanding !== false;
+  const outstanding =
+    options?.outstandingBalanceOverride !== undefined
+      ? options.outstandingBalanceOverride
+      : includeRoomOutstanding
+      ? Number(room.outstanding_balance) || 0
+      : 0;
+
+  const baseBill = calculateBill(
+    room,
+    currM,
+    period,
+    config,
+    specialItems,
+    specialNote,
+    outstanding,
+    prevM,
+    0,
+    contribDeduct
+  );
+
+  const baseAmountExcludingOutstanding = Math.max(0, baseBill.total_amount - baseBill.outstanding_balance);
+  const roomForLateFee = includeRoomOutstanding ? room : { ...room, outstanding_balance: 0 };
+
+  const lateFeeInfo = resolveEffectiveLateFee(
+    roomForLateFee,
+    log,
+    period,
+    config,
+    baseAmountExcludingOutstanding,
+    nowDate
+  );
+
+  const bill = calculateBill(
+    room,
+    currM,
+    period,
+    config,
+    specialItems,
+    specialNote,
+    outstanding,
+    prevM,
+    lateFeeInfo.lateFee,
+    contribDeduct
+  );
+
+  return { bill, lateFeeInfo };
 }
 
 // Map 3-digit prefix to paired room_no in database

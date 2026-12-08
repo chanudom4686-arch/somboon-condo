@@ -1,7 +1,7 @@
 'use client';
 
 // Main Application Page for Condo 674 Management System
-// Version 2.27 - Complete 21-Template LINE Studio Integration, Fixed Contribution Deduction & Webhook Hardening
+// Version 2.30 - Auto Late Fee Engine (09:00 AM), Unpaid No-LINE Selection & Printing, and Payments KPI Arrears Summary
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
@@ -9,6 +9,8 @@ import { Room, MeterLog, CondoConfig, LineAutoReplyRule, BillCalculationResult }
 import {
   formatRoomNo,
   calculateBill,
+  calculateBillWithAutoLateFee,
+  isNormalRoomStatus,
   formatConsolidatedBillText,
   isPeriodPastDue,
   getCommonFeeForRoom,
@@ -90,7 +92,7 @@ export default function AdminCondoApp() {
   const [searchQuery, setSearchQuery] = useState('');
   const [txStatusFilter, setTxStatusFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
   const [auditFilter, setAuditFilter] = useState<'all' | 'has_photo' | 'unverified' | 'verified' | 'anomaly' | 'unread'>('all');
-  const [paymentFilter, setPaymentFilter] = useState<'all' | 'unpaid' | 'partial' | 'overdue' | 'paid' | 'receipt_unsent' | 'receipt_sent' | 'late_paid' | 'line_notified' | 'phone_called' | 'multi_room'>('all');
+  const [paymentFilter, setPaymentFilter] = useState<'all' | 'unpaid' | 'partial' | 'overdue' | 'unpaid_no_line' | 'unpaid_has_line' | 'paid' | 'receipt_unsent' | 'receipt_sent' | 'late_paid' | 'line_notified' | 'phone_called' | 'multi_room'>('all');
   const [roomsViewMode, setRoomsViewMode] = useState<'individual' | 'by_owner'>('individual');
   const [billingViewMode, setBillingViewMode] = useState<'individual' | 'by_owner'>('individual');
   const [consolidatedPreviewOwner, setConsolidatedPreviewOwner] = useState<{
@@ -358,10 +360,19 @@ export default function AdminCondoApp() {
     return map;
   }, [meterLogs]);
 
-  // Check if current period is past the 5th (due day) inside useEffect for Next.js 16 prerender compatibility
+  // Check if current period is past the 5th (due day) and track live clock inside useEffect for Next.js 16 prerender compatibility
   const [isCurrentPeriodPastDue, setIsCurrentPeriodPastDue] = useState(false);
+  const [nowDate, setNowDate] = useState<Date | null>(null);
+  const [isSyncingLateFees, setIsSyncingLateFees] = useState(false);
+
   useEffect(() => {
+    setNowDate(new Date());
     setIsCurrentPeriodPastDue(isPeriodPastDue(period, Number(dueDay) || 5));
+    const timer = setInterval(() => {
+      setNowDate(new Date());
+      setIsCurrentPeriodPastDue(isPeriodPastDue(period, Number(dueDay) || 5));
+    }, 60000);
+    return () => clearInterval(timer);
   }, [period, dueDay]);
 
   // Determine if a room is Overdue (ค้างชำระ):
@@ -497,6 +508,8 @@ export default function AdminCondoApp() {
         if (paymentFilter === 'unpaid') matchesTabFilter = !log?.is_paid && paidAmt === 0;
         else if (paymentFilter === 'partial') matchesTabFilter = !log?.is_paid && paidAmt > 0;
         else if (paymentFilter === 'overdue') matchesTabFilter = isRoomOverdue(log);
+        else if (paymentFilter === 'unpaid_no_line') matchesTabFilter = !r.line_user_id && !log?.is_paid;
+        else if (paymentFilter === 'unpaid_has_line') matchesTabFilter = !!r.line_user_id && !log?.is_paid;
         else if (paymentFilter === 'paid') matchesTabFilter = !!log?.is_paid;
         else if (paymentFilter === 'receipt_unsent') matchesTabFilter = !!log?.is_paid && !isReceiptSent;
         else if (paymentFilter === 'receipt_sent') matchesTabFilter = !!log?.is_paid && isReceiptSent;
@@ -513,24 +526,9 @@ export default function AdminCondoApp() {
   const calculatedBills = useMemo(() => {
     return rooms.map((room) => {
       const log = logMap[room.room_no];
-      const prev = log ? Number(log.prev_meter) : Number(room.latest_meter) || 0;
-      const curr = log ? Number(log.curr_meter) : prev;
-      return calculateBill(
-        room,
-        curr,
-        period,
-        config,
-        log ? Number(log.special_items) || 0 : 0,
-        log?.special_items_note || log?.note || '',
-        Number(room.outstanding_balance) || 0,
-        prev,
-        log ? Number(log.late_fee) || 0 : 0,
-        log && log.contribution_deducted !== undefined && log.contribution_deducted !== null
-          ? Number(log.contribution_deducted)
-          : 0
-      );
+      return calculateBillWithAutoLateFee(room, log, period, config, nowDate).bill;
     });
-  }, [rooms, logMap, period, config]);
+  }, [rooms, logMap, period, config, nowDate]);
 
   const billMap = useMemo(() => {
     const map: Record<string, ReturnType<typeof calculateBill>> = {};
@@ -605,6 +603,75 @@ export default function AdminCondoApp() {
   const totalCollected = useMemo(() => {
     return rooms.reduce((sum, r) => sum + getLogPaidAmount(logMap[r.room_no]), 0);
   }, [rooms, logMap]);
+
+  const paymentFinancialSummary = useMemo(() => {
+    const roomByNo: Record<string, Room> = {};
+    rooms.forEach((r) => {
+      roomByNo[r.room_no] = r;
+    });
+
+    const pendingCurrentPeriod = Number(
+      rooms
+        .reduce((sum, r) => {
+          const due = billMap[r.room_no]?.total_amount || 0;
+          return sum + getLogPaymentSummary(logMap[r.room_no], due).remainingAmount;
+        }, 0)
+        .toFixed(2)
+    );
+
+    const prevPeriodsArrears = Number(
+      allYearLogs
+        .filter((l) => l.period && l.period < period && !l.is_paid)
+        .reduce((sum, l) => {
+          const r = roomByNo[l.room_no];
+          const prevBillTotal = r
+            ? calculateBillWithAutoLateFee(r, l, l.period, config, nowDate, {
+                includeRoomOutstanding: false,
+              }).bill.total_amount
+            : Number(l.total_amount) || 0;
+          return sum + getLogPaymentSummary(l, prevBillTotal).remainingAmount;
+        }, 0)
+        .toFixed(2)
+    );
+
+    const totalAllArrears = Number((pendingCurrentPeriod + prevPeriodsArrears).toFixed(2));
+    return { pendingCurrentPeriod, prevPeriodsArrears, totalAllArrears };
+  }, [rooms, billMap, logMap, allYearLogs, period, config, nowDate]);
+
+  const billingQuickSelectionSets = useMemo(() => {
+    const unpushedLineRoomNos = rooms
+      .filter((r) => !!r.line_user_id && !logMap[r.room_no]?.line_push_status)
+      .map((r) => r.room_no);
+    const paperOnlyRoomNos = rooms
+      .filter((r) => !r.line_user_id && isNormalRoomStatus(r.status))
+      .map((r) => r.room_no);
+    const unpaidNoLineRoomNos = rooms
+      .filter((r) => !r.line_user_id && !logMap[r.room_no]?.is_paid)
+      .map((r) => r.room_no);
+    const unpaidAllRoomNos = rooms
+      .filter((r) => !logMap[r.room_no]?.is_paid)
+      .map((r) => r.room_no);
+    const unpaidLineRoomNos = rooms
+      .filter((r) => !!r.line_user_id && !logMap[r.room_no]?.is_paid)
+      .map((r) => r.room_no);
+    const multiOwnerRoomNos = rooms
+      .filter((r) => (ownerCountMap[(r.owner_name || '').trim()] || 0) > 1)
+      .map((r) => r.room_no);
+
+    return {
+      unpushedLineRoomNos,
+      paperOnlyRoomNos,
+      unpaidNoLineRoomNos,
+      unpaidAllRoomNos,
+      unpaidLineRoomNos,
+      multiOwnerRoomNos,
+    };
+  }, [rooms, logMap, ownerCountMap]);
+
+  const filteredUnpaidRoomNos = useMemo(
+    () => filteredRooms.filter((r) => !logMap[r.room_no]?.is_paid).map((r) => r.room_no),
+    [filteredRooms, logMap]
+  );
 
   const paymentMethodBreakdown = useMemo(() => {
     const periodBillIncome = transactions.filter(
@@ -783,10 +850,12 @@ export default function AdminCondoApp() {
           : calculatedBills;
 
       for (const bill of billsToPrepare) {
-        if (bill.total_amount > 0 && !newQrMap[bill.room_no]) {
+        const paySummary = getLogPaymentSummary(logMap[bill.room_no], bill.total_amount);
+        const qrAmount = paySummary.status === 'partial' ? paySummary.remainingAmount : bill.total_amount;
+        if (qrAmount > 0) {
           newQrMap[bill.room_no] = await generatePromptPayQRDataUrl(
             targetPromptPay,
-            bill.total_amount,
+            qrAmount,
             180
           );
         }
@@ -796,6 +865,29 @@ export default function AdminCondoApp() {
 
     setIsGeneratingQr(false);
     setShowPrintModal(true);
+  };
+
+  const handleSyncLateFees = async () => {
+    setIsSyncingLateFees(true);
+    try {
+      const res = await fetch('/api/cron/sync-late-fees', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'อัปเดตค่าปรับไม่สำเร็จ');
+      }
+      await fetchData(period);
+      alert(
+        `✅ อัปเดตค่าปรับอัตโนมัติลงฐานข้อมูลเรียบร้อยแล้ว!\n` +
+          `• อัปเดตข้อมูลบิล: ${data.updatedCount} รายการ\n` +
+          `• ข้ามห้องที่ล็อคค่าปรับ: ${data.skippedLockedCount} รายการ\n` +
+          `• ข้ามห้องสถานะพิเศษ: ${data.skippedNonNormalCount} รายการ\n` +
+          `• เวลาที่ซิงค์: ${data.syncedAt}`
+      );
+    } catch (err: any) {
+      alert('เกิดข้อผิดพลาดในการซิงค์ค่าปรับ: ' + err.message);
+    } finally {
+      setIsSyncingLateFees(false);
+    }
   };
 
   const handlePushLine = async (
@@ -1888,7 +1980,21 @@ export default function AdminCondoApp() {
                       แยกแสดงค่าน้ำประปา (35 บ./หน่วย) และค่าบำบัดน้ำเสีย (5 บ./หน่วย) • รองรับห้องคู่ 674/64-65, 144-145, 164-165, 186-187
                     </p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {config.LAST_LATE_FEE_SYNC && (
+                      <span className="text-[11px] bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-1.5 rounded-xl font-medium">
+                        ⏱️ ซิงค์ค่าปรับล่าสุด: {config.LAST_LATE_FEE_SYNC}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isSyncingLateFees}
+                      onClick={handleSyncLateFees}
+                      className="px-3.5 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold rounded-xl shadow text-xs flex items-center gap-1.5 cursor-pointer"
+                      title="คำนวณและอัปเดตค่าปรับอัตโนมัติ (วันละ 50 บ./ห้องคู่ 100 บ. ตั้งแต่ 09:00 น. วันที่ 6) ลงฐานข้อมูลทันที"
+                    >
+                      {isSyncingLateFees ? '⏳ กำลังซิงค์...' : '⏱️ อัปเดตค่าปรับอัตโนมัติลงระบบ'}
+                    </button>
                     <button
                       type="button"
                       disabled={isGeneratingQr}
@@ -1951,55 +2057,49 @@ export default function AdminCondoApp() {
                       onClick={() => setSelectedRooms(filteredRooms.map((r) => r.room_no))}
                       className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded-lg font-medium"
                     >
-                      เลือกทั้งหมดในหน้านี้
+                      เลือกทั้งหมดในหน้านี้ ({filteredRooms.length})
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        const unpushedLineRooms = rooms
-                          .filter((r) => !!r.line_user_id && !logMap[r.room_no]?.line_push_status)
-                          .map((r) => r.room_no);
-                        setSelectedRooms(unpushedLineRooms);
-                      }}
+                      onClick={() => setSelectedRooms(billingQuickSelectionSets.unpaidNoLineRoomNos)}
+                      className="px-2.5 py-1 bg-rose-700 hover:bg-rose-600 text-white border border-rose-500 rounded-lg font-bold shadow-xs"
+                    >
+                      🖨️ เลือกห้องยังไม่จ่าย ไม่มี LINE ({billingQuickSelectionSets.unpaidNoLineRoomNos.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRooms(billingQuickSelectionSets.unpaidAllRoomNos)}
+                      className="px-2.5 py-1 bg-orange-900/80 hover:bg-orange-800 text-orange-200 border border-orange-700 rounded-lg font-medium"
+                    >
+                      ⏳ เลือกห้องยังไม่จ่ายทั้งหมด ({billingQuickSelectionSets.unpaidAllRoomNos.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRooms(billingQuickSelectionSets.unpushedLineRoomNos)}
                       className="px-2.5 py-1 bg-emerald-900/80 hover:bg-emerald-800 text-emerald-200 border border-emerald-700 rounded-lg font-medium"
                     >
-                      📲 เลือกห้องผูก LINE ที่ยังไม่ส่งบิล
+                      📲 เลือกห้องผูก LINE ที่ยังไม่ส่งบิล ({billingQuickSelectionSets.unpushedLineRoomNos.length})
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        const paperOnlyRooms = rooms
-                          .filter((r) => !r.line_user_id && r.status === 'ปกติ')
-                          .map((r) => r.room_no);
-                        setSelectedRooms(paperOnlyRooms);
-                      }}
+                      onClick={() => setSelectedRooms(billingQuickSelectionSets.paperOnlyRoomNos)}
                       className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg font-medium"
                     >
-                      🖨️ เลือกห้องไม่มี LINE (พิมพ์กระดาษ)
+                      🖨️ เลือกห้องไม่มี LINE ทั้งหมด ({billingQuickSelectionSets.paperOnlyRoomNos.length})
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        const unpaidLineRooms = rooms
-                          .filter((r) => !!r.line_user_id && !logMap[r.room_no]?.is_paid)
-                          .map((r) => r.room_no);
-                        setSelectedRooms(unpaidLineRooms);
-                      }}
+                      onClick={() => setSelectedRooms(billingQuickSelectionSets.unpaidLineRoomNos)}
                       className="px-2.5 py-1 bg-amber-900/80 hover:bg-amber-800 text-amber-200 border border-amber-700 rounded-lg font-medium"
                     >
-                      ⏳ เลือกห้องค้างชำระที่มี LINE
+                      ⏳ เลือกห้องค้างชำระที่มี LINE ({billingQuickSelectionSets.unpaidLineRoomNos.length})
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        const multiRooms = rooms
-                          .filter((r) => (ownerCountMap[(r.owner_name || '').trim()] || 0) > 1)
-                          .map((r) => r.room_no);
-                        setSelectedRooms(multiRooms);
-                      }}
+                      onClick={() => setSelectedRooms(billingQuickSelectionSets.multiOwnerRoomNos)}
                       className="px-2.5 py-1 bg-purple-900/80 hover:bg-purple-800 text-purple-200 border border-purple-700 rounded-lg font-medium"
                     >
-                      👥 เลือกเฉพาะเจ้าของหลายห้อง
+                      👥 เลือกเฉพาะเจ้าของหลายห้อง ({billingQuickSelectionSets.multiOwnerRoomNos.length})
                     </button>
                     {selectedRooms.length > 0 && (
                       <button
@@ -2634,22 +2734,44 @@ export default function AdminCondoApp() {
                     </div>
                   </div>
 
-                  <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-                    <span className="text-slate-500 font-bold block mb-1">ยอดเงินที่รับชำระแล้ว</span>
-                    <div className="text-xl font-bold text-blue-700 font-mono">
-                      {totalCollected.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท
-                    </div>
-                    <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] mt-1 font-mono">
-                      <span className="text-emerald-700 font-semibold">
-                        💵 เงินสด: {paymentMethodBreakdown.cashTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ. ({paymentMethodBreakdown.cashCount})
+                  <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-2">
+                    <div>
+                      <span className="text-slate-500 font-bold block mb-0.5">ยอดที่เก็บได้ (รับชำระแล้ว)</span>
+                      <div className="text-xl font-bold text-blue-700 font-mono">
+                        {totalCollected.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท
+                      </div>
+                      <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] mt-1 font-mono">
+                        <span className="text-emerald-700 font-semibold">
+                          💵 เงินสด: {paymentMethodBreakdown.cashTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ. ({paymentMethodBreakdown.cashCount})
+                        </span>
+                        <span className="text-sky-700 font-semibold">
+                          🏦 โอนเงิน: {paymentMethodBreakdown.transferTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ. ({paymentMethodBreakdown.transferCount})
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-slate-500 mt-0.5 block">
+                        จากยอดเรียกเก็บรอบนี้ {billingSummary.totalBilled.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท
                       </span>
-                      <span className="text-sky-700 font-semibold">
-                        🏦 โอนเงิน: {paymentMethodBreakdown.transferTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ. ({paymentMethodBreakdown.transferCount})
-                      </span>
                     </div>
-                    <span className="text-[11px] text-slate-500 mt-1 block">
-                      จากยอดเรียกเก็บทั้งหมด {billingSummary.totalBilled.toLocaleString()} บาท
-                    </span>
+
+                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
+                      <div className="bg-amber-50 border border-amber-200 rounded-xl p-2">
+                        <span className="text-[10px] font-bold text-amber-800 block">⏳ ยอดที่รอเก็บ (รอบนี้)</span>
+                        <span className="text-sm font-extrabold text-amber-700 font-mono">
+                          {paymentFinancialSummary.pendingCurrentPeriod.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                        </span>
+                      </div>
+                      <div className="bg-rose-50 border border-rose-200 rounded-xl p-2">
+                        <span className="text-[10px] font-bold text-rose-800 block">🚨 ยอดค้างทั้งหมด (รวมสะสม)</span>
+                        <span className="text-sm font-extrabold text-rose-700 font-mono">
+                          {paymentFinancialSummary.totalAllArrears.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                        </span>
+                        {paymentFinancialSummary.prevPeriodsArrears > 0 && (
+                          <span className="text-[9.5px] text-rose-600 block font-mono leading-tight mt-0.5">
+                            ค้างรอบก่อน +{paymentFinancialSummary.prevPeriodsArrears.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
 
                   <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between">
@@ -2667,6 +2789,15 @@ export default function AdminCondoApp() {
                       )}
                     </div>
                     <div className="flex flex-wrap gap-2 mt-2">
+                      <button
+                        type="button"
+                        disabled={filteredUnpaidRoomNos.length === 0 || isGeneratingQr}
+                        onClick={() => handleOpenPrint('invoice', filteredUnpaidRoomNos)}
+                        className="flex-1 min-w-[150px] py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white font-bold rounded-xl text-xs shadow-xs"
+                        title="พิมพ์ใบแจ้งหนี้ (บิล) เฉพาะห้องที่ยังไม่ชำระตามตัวกรองปัจจุบัน"
+                      >
+                        {isGeneratingQr ? 'กำลังสร้าง QR...' : `🖨️ พิมพ์ใบแจ้งหนี้ตามที่กรอง (${filteredUnpaidRoomNos.length})`}
+                      </button>
                       <button
                         type="button"
                         disabled={paidRoomsCount === 0}
@@ -2711,6 +2842,8 @@ export default function AdminCondoApp() {
                   {[
                     { id: 'all', label: `ทั้งหมด (${rooms.length})` },
                     { id: 'unpaid', label: `⏳ ยังไม่ชำระ (${rooms.length - paidRoomsCount - partialPaidRoomsCount})` },
+                    { id: 'unpaid_no_line', label: `🖨️ ยังไม่ชำระ - ไม่มี LINE (${billingQuickSelectionSets.unpaidNoLineRoomNos.length})` },
+                    { id: 'unpaid_has_line', label: `📲 ยังไม่ชำระ - มี LINE (${billingQuickSelectionSets.unpaidLineRoomNos.length})` },
                     { id: 'partial', label: `🟡 ชำระบางส่วน (${partialPaidRoomsCount})` },
                     { id: 'overdue', label: `🚨 ค้างชำระ (${overdueRoomsCount})` },
                     { id: 'paid', label: `✅ ชำระแล้วทั้งหมด (${paidRoomsCount})` },
@@ -2904,6 +3037,14 @@ export default function AdminCondoApp() {
                                 {isPartial
                                   ? `💰 รับชำระส่วนที่เหลือ (${paySummary.remainingAmount.toLocaleString()} บ.)`
                                   : '💵 บันทึกรับชำระ & ออกใบเสร็จ'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenPrint('invoice', [room.room_no])}
+                                className="px-2.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs"
+                                title="พิมพ์ใบแจ้งหนี้ A4 (INVOICE)"
+                              >
+                                🖨️
                               </button>
                               <button
                                 type="button"

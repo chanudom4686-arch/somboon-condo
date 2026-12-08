@@ -1,5 +1,5 @@
 // Types for Condo 674 Management System
-// Version 2.15 - Receipt Footer Config, Print LINE QR, and Multi-bubble Fixes
+// Version 2.29 - Remove legacy floor field from Room type and database
 
 export type RoomType = 'ห้องเล็ก' | 'ห้องใหญ่' | 'ห้องคู่ (600)' | 'ห้องคู่ (1000)' | 'ห้องคู่ (800)' | 'small' | 'large';
 export type RoomStatus = 'ปกติ' | 'ติดต่อไม่ได้' | 'ธนาคารยึด' | 'รอขาย' | 'normal' | 'uncontactable' | 'bank_seized' | 'pending_sale';
@@ -9,7 +9,6 @@ export type FollowupStatus = 'none' | 'line_notified' | 'phone_called' | 'overdu
 
 export interface Room {
   room_no: string; // e.g. "001" to "195", or paired "064-065", "144-145", "164-165", "186-187"
-  floor: number;
   room_type: string; // 'ห้องเล็ก' | 'ห้องใหญ่' | 'ห้องคู่ (600)' | 'ห้องคู่ (1000)' | 'ห้องคู่ (800)'
   status: string; // 'ปกติ' | 'ติดต่อไม่ได้' | 'ธนาคารยึด' | 'รอขาย'
   primary_payer: string;
@@ -115,6 +114,8 @@ export interface CondoConfig {
   LINE_QR_IMAGE_URL?: string;
   BANK_QR_NOTE?: string;
   LINE_QR_NOTE?: string;
+  LATE_FEE_MANUAL_LOCKS?: string;
+  LAST_LATE_FEE_SYNC?: string;
   [key: string]: string | undefined;
 }
 

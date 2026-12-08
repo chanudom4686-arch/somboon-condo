@@ -4,7 +4,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import { cookies } from 'next/headers';
-import { formatRoomNo, calculateBill, calculateSuggestedLateFee } from '@/utils/billing';
+import {
+  formatRoomNo,
+  calculateBillWithAutoLateFee,
+  calculateSuggestedLateFee,
+  getLogPaymentSummary,
+} from '@/utils/billing';
+import { BillCalculationResult } from '@/types/condo';
 import {
   parseConfigToBubbles,
   buildLineMessagesFromBubbles,
@@ -204,7 +210,7 @@ export async function POST(req: NextRequest) {
       const bankAccountNo = config.BANK_ACCOUNT_NO || '-';
       const bankAccountName = config.BANK_ACCOUNT_NAME || condoName;
 
-      const buildExtraLines = (bill: ReturnType<typeof calculateBill>) => {
+      const buildExtraLines = (bill: BillCalculationResult, log?: any) => {
         const extraLines: string[] = [];
         if (bill.special_items_note && bill.special_items_note.includes('|')) {
           bill.special_items_note.split('|').forEach((part) => {
@@ -229,8 +235,25 @@ export async function POST(req: NextRequest) {
         if (bill.outstanding_balance > 0) {
           extraLines.push(`• ยอดค้างชำระยกมา / Arrears: +${bill.outstanding_balance.toLocaleString()} บ. (THB)`);
         }
+        if (log && !log.is_paid) {
+          const paySummary = getLogPaymentSummary(log, bill.total_amount);
+          if (paySummary.status === 'partial') {
+            extraLines.push(
+              `• ชำระแล้วบางส่วน / Paid: -${paySummary.paidAmount.toLocaleString('th-TH', {
+                minimumFractionDigits: 2,
+              })} บ. (THB)`
+            );
+            extraLines.push(
+              `• คงเหลือค้างชำระ / Remaining Due: ${paySummary.remainingAmount.toLocaleString('th-TH', {
+                minimumFractionDigits: 2,
+              })} บ. (THB)`
+            );
+          }
+        }
         return extraLines;
       };
+
+      const nowDate = new Date();
 
       if (ownerRooms.length > 1 && mode !== 'custom') {
         // Consolidated Multi-Room Bill Push via Studio Template
@@ -240,35 +263,21 @@ export async function POST(req: NextRequest) {
 
         for (const room of ownerRooms) {
           const log = logMap[room.room_no];
-          const prevM = log ? Number(log.prev_meter) : Number(room.latest_meter) || 0;
-          const currM = log ? Number(log.curr_meter) : prevM;
+          const { bill } = calculateBillWithAutoLateFee(room, log, activePeriod, config, nowDate);
+          const paySummary = getLogPaymentSummary(log, bill.total_amount);
+          const effectiveRoomDue = paySummary.status === 'partial' ? paySummary.remainingAmount : bill.total_amount;
 
-          const bill = calculateBill(
-            room,
-            currM,
-            activePeriod,
-            config,
-            log ? Number(log.special_items) || 0 : 0,
-            log?.special_items_note || log?.note || '',
-            Number(room.outstanding_balance) || 0,
-            prevM,
-            log ? Number(log.late_fee) || 0 : 0,
-            log && log.contribution_deducted !== undefined && log.contribution_deducted !== null
-              ? Number(log.contribution_deducted)
-              : 0
-          );
-
-          consolidatedTotal += bill.total_amount;
+          consolidatedTotal += effectiveRoomDue;
           if (!commonDueDate) commonDueDate = bill.due_date;
 
-          const extraLines = buildExtraLines(bill);
+          const extraLines = buildExtraLines(bill, log);
           roomBlocks.push(
             `🏠 ห้อง / Room: ${bill.formatted_room}\n` +
             `• ค่าน้ำประปา / Water: ${bill.water_amount.toLocaleString()} บ. (${bill.units_used} Units [${bill.prev_meter}➔${bill.curr_meter}])\n` +
             `• ค่าบำบัดน้ำเสีย / Wastewater: ${bill.wastewater_amount.toLocaleString()} บ.\n` +
             `• ค่าส่วนกลาง / Common Fee: ${bill.common_fee.toLocaleString()} บ.` +
             (extraLines.length > 0 ? '\n' + extraLines.join('\n') : '') +
-            `\n➔ รวมห้องนี้ / Subtotal: ${bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ. (THB)`
+            `\n➔ รวมห้องนี้ / Subtotal: ${effectiveRoomDue.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ. (THB)`
           );
         }
 
@@ -293,23 +302,9 @@ export async function POST(req: NextRequest) {
         // Single Room Bill Push or Custom Notice Push
         const room = ownerRooms[0];
         const log = logMap[room.room_no];
-        const prevM = log ? Number(log.prev_meter) : Number(room.latest_meter) || 0;
-        const currM = log ? Number(log.curr_meter) : prevM;
-
-        const bill = calculateBill(
-          room,
-          currM,
-          activePeriod,
-          config,
-          log ? Number(log.special_items) || 0 : 0,
-          log?.special_items_note || log?.note || '',
-          Number(room.outstanding_balance) || 0,
-          prevM,
-          log ? Number(log.late_fee) || 0 : 0,
-          log && log.contribution_deducted !== undefined && log.contribution_deducted !== null
-            ? Number(log.contribution_deducted)
-            : 0
-        );
+        const { bill } = calculateBillWithAutoLateFee(room, log, activePeriod, config, nowDate);
+        const paySummary = getLogPaymentSummary(log, bill.total_amount);
+        const effectiveRoomDue = paySummary.status === 'partial' ? paySummary.remainingAmount : bill.total_amount;
 
         const ownerName = room.owner_name || room.tenant_name || 'ท่านเจ้าของร่วม / Resident';
 
@@ -318,7 +313,8 @@ export async function POST(req: NextRequest) {
             room,
             activePeriod,
             config,
-            bill.total_amount - bill.late_fee
+            bill.total_amount - bill.late_fee,
+            nowDate
           );
           const customText = customMessage
             .replace(/\{meter_photo\}/g, '')
@@ -330,7 +326,7 @@ export async function POST(req: NextRequest) {
             .replace(/\{water_amount\}/g, bill.water_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 }))
             .replace(/\{wastewater_amount\}/g, bill.wastewater_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 }))
             .replace(/\{common_fee\}/g, bill.common_fee.toLocaleString('th-TH', { minimumFractionDigits: 2 }))
-            .replace(/\{total_due\}/g, bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 }))
+            .replace(/\{total_due\}/g, effectiveRoomDue.toLocaleString('th-TH', { minimumFractionDigits: 2 }))
             .replace(/\{due_date\}/g, bill.due_date)
             .replace(/\{days_late\}/g, String(suggestedLate.daysLate))
             .replace(/\{bank_name\}/g, bankName)
@@ -341,7 +337,7 @@ export async function POST(req: NextRequest) {
             lineMessages = [{ type: 'text', text: customText }];
           }
         } else {
-          const extraLines = buildExtraLines(bill);
+          const extraLines = buildExtraLines(bill, log);
           const singleBubbles = parseConfigToBubbles(
             config.LINE_BILL_SINGLE_PUSH,
             DEFAULT_LINE_TEMPLATES.LINE_BILL_SINGLE_PUSH.defaultBubbles
@@ -360,7 +356,7 @@ export async function POST(req: NextRequest) {
             wastewater_amount: bill.wastewater_amount.toLocaleString(),
             common_fee: bill.common_fee.toLocaleString(),
             extra_items: extraLines.length > 0 ? extraLines.join('\n') + '\n' : '',
-            total_due: bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 }),
+            total_due: effectiveRoomDue.toLocaleString('th-TH', { minimumFractionDigits: 2 }),
             due_date: bill.due_date,
             bank_name: bankName,
             bank_account_no: bankAccountNo,
@@ -392,22 +388,7 @@ export async function POST(req: NextRequest) {
         // Upsert logs for all rooms in this batch
         for (const r of ownerRooms) {
           const log = logMap[r.room_no];
-          const prevM = log ? Number(log.prev_meter) : Number(r.latest_meter) || 0;
-          const currM = log ? Number(log.curr_meter) : prevM;
-          const bill = calculateBill(
-            r,
-            currM,
-            activePeriod,
-            config,
-            log ? Number(log.special_items) || 0 : 0,
-            log?.special_items_note || log?.note || '',
-            Number(r.outstanding_balance) || 0,
-            prevM,
-            log ? Number(log.late_fee) || 0 : 0,
-            log && log.contribution_deducted !== undefined && log.contribution_deducted !== null
-              ? Number(log.contribution_deducted)
-              : 0
-          );
+          const { bill } = calculateBillWithAutoLateFee(r, log, activePeriod, config, nowDate);
 
           await supabase
             .from('meter_logs')

@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import { cookies } from 'next/headers';
 import crypto from 'crypto';
-import { formatRoomNo, calculateBill, resolveRoomNo, getLogPaymentSummary } from '@/utils/billing';
+import { formatRoomNo, calculateBillWithAutoLateFee, resolveRoomNo, getLogPaymentSummary } from '@/utils/billing';
 import {
   parseConfigToBubbles,
   buildLineMessagesFromBubbles,
@@ -1019,6 +1019,8 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
           const consolidatedOwnerName =
             linkedRoomsList[0]?.owner_name || linkedRoomsList[0]?.tenant_name || 'ท่านเจ้าของร่วม';
 
+          const nowDate = new Date();
+
           for (const targetRoom of targetRooms) {
             let roomNoFormatted = targetRoom ? formatRoomNo(targetRoom.room_no) : 'ยังไม่ผูกห้อง (Not Linked)';
             let ownerName = targetRoom ? targetRoom.owner_name || targetRoom.tenant_name || 'เจ้าของห้อง' : '-';
@@ -1035,33 +1037,57 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
             let paymentStatus = '⏳ รอชำระ / Pending';
 
             if (targetRoom) {
-              const { data: logData } = await supabase
-                .from('meter_logs')
-                .select('*')
-                .eq('room_no', targetRoom.room_no)
-                .eq('period', currentPeriod)
-                .maybeSingle();
+              const [{ data: logData }, { data: prevUnpaidLogs }] = await Promise.all([
+                supabase
+                  .from('meter_logs')
+                  .select('*')
+                  .eq('room_no', targetRoom.room_no)
+                  .eq('period', currentPeriod)
+                  .maybeSingle(),
+                supabase
+                  .from('meter_logs')
+                  .select('*')
+                  .eq('room_no', targetRoom.room_no)
+                  .lt('period', currentPeriod)
+                  .eq('is_paid', false)
+                  .order('period', { ascending: true }),
+              ]);
 
               if (logData?.meter_photo_url && logData.meter_photo_url.startsWith('https://')) {
                 photoUrls.push(logData.meter_photo_url);
               }
 
-              const pMeter = logData ? Number(logData.prev_meter) : Number(targetRoom.latest_meter) || 0;
-              const cMeter = logData ? Number(logData.curr_meter) : pMeter;
-              const bill = calculateBill(
+              const { bill, lateFeeInfo } = calculateBillWithAutoLateFee(
                 targetRoom,
-                cMeter,
+                logData,
                 currentPeriod,
                 config,
-                logData ? Number(logData.special_items) || 0 : 0,
-                logData?.special_items_note || logData?.note || '',
-                Number(targetRoom.outstanding_balance) || 0,
-                pMeter,
-                logData ? Number(logData.late_fee) || 0 : 0,
-                logData && logData.contribution_deducted !== undefined && logData.contribution_deducted !== null
-                  ? Number(logData.contribution_deducted)
-                  : 0
+                nowDate
               );
+
+              // Calculate unpaid arrears from previous periods in meter_logs
+              const prevUnpaidLines: string[] = [];
+              let prevUnpaidTotal = 0;
+              for (const pLog of prevUnpaidLogs || []) {
+                const { bill: pBill } = calculateBillWithAutoLateFee(
+                  targetRoom,
+                  pLog,
+                  pLog.period,
+                  config,
+                  nowDate,
+                  { includeRoomOutstanding: false }
+                );
+                const pSummary = getLogPaymentSummary(pLog, pBill.total_amount);
+                if (pSummary.remainingAmount > 0) {
+                  prevUnpaidTotal += pSummary.remainingAmount;
+                  prevUnpaidLines.push(
+                    `• ค้างชำระรอบ ${pLog.period}: +${pSummary.remainingAmount.toLocaleString('th-TH', {
+                      minimumFractionDigits: 2,
+                    })} บ.${pBill.late_fee > 0 ? ` (รวมค่าปรับ ${pBill.late_fee.toLocaleString()} บ.)` : ''}`
+                  );
+                }
+              }
+              prevUnpaidTotal = Number(prevUnpaidTotal.toFixed(2));
 
               prevMeter = bill.prev_meter;
               currMeter = bill.curr_meter;
@@ -1070,6 +1096,11 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
               wastewaterOnlyAmt = bill.wastewater_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 });
               waterTotal = `${waterOnlyAmt} บาท (35 บ./หน่วย)\n• ค่าบำบัดน้ำเสีย: ${wastewaterOnlyAmt}`;
               commonFee = bill.common_fee.toLocaleString('th-TH', { minimumFractionDigits: 2 });
+
+              const paySummary = getLogPaymentSummary(logData, bill.total_amount);
+              const grandRemainingDue = Number((paySummary.remainingAmount + prevUnpaidTotal).toFixed(2));
+              const effectiveDisplayTotal =
+                paySummary.status === 'paid' && prevUnpaidTotal === 0 ? bill.total_amount : grandRemainingDue;
 
               const extraLines: string[] = [];
               if (bill.special_items_note && bill.special_items_note.includes('|')) {
@@ -1084,7 +1115,11 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                 );
               }
               if (bill.late_fee > 0) {
-                extraLines.push(`• เบี้ยปรับล่าช้า (Late Fee): +${bill.late_fee.toLocaleString()} บาท`);
+                const daysSuffix =
+                  lateFeeInfo.suggested && lateFeeInfo.suggested.daysLate > 0
+                    ? ` (เกินกำหนด ${lateFeeInfo.suggested.daysLate} วัน)`
+                    : '';
+                extraLines.push(`• เบี้ยปรับล่าช้า${daysSuffix} (Late Fee): +${bill.late_fee.toLocaleString()} บาท`);
               }
               if (bill.contribution_deducted > 0) {
                 extraLines.push(
@@ -1097,31 +1132,56 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
               if (bill.outstanding_balance > 0) {
                 extraLines.push(`• ยอดค้างชำระยกมา (Arrears): +${bill.outstanding_balance.toLocaleString()} บาท`);
               }
-              extraItems = extraLines.length > 0 ? extraLines.join('\n') + '\n' : '';
-              totalDue = bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 });
-              totalDueNum = bill.total_amount;
-              consolidatedTotalAmount += bill.total_amount;
+              if (prevUnpaidLines.length > 0) {
+                prevUnpaidLines.forEach((l) => extraLines.push(l));
+              }
+              if (paySummary.status === 'partial') {
+                extraLines.push(
+                  `• ชำระแล้วบางส่วน (Paid): -${paySummary.paidAmount.toLocaleString('th-TH', {
+                    minimumFractionDigits: 2,
+                  })} บาท`
+                );
+                extraLines.push(
+                  `• คงเหลือสุทธิที่ต้องชำระ (Remaining Due): ${grandRemainingDue.toLocaleString('th-TH', {
+                    minimumFractionDigits: 2,
+                  })} บาท`
+                );
+              } else if (prevUnpaidTotal > 0) {
+                extraLines.push(
+                  `• ยอดรวมค้างชำระทุกรอบ (Total Due): ${grandRemainingDue.toLocaleString('th-TH', {
+                    minimumFractionDigits: 2,
+                  })} บาท`
+                );
+              }
 
-              const paySummary = getLogPaymentSummary(logData, bill.total_amount);
+              extraItems = extraLines.length > 0 ? extraLines.join('\n') + '\n' : '';
+              totalDue = effectiveDisplayTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 });
+              totalDueNum = effectiveDisplayTotal;
+              consolidatedTotalAmount += effectiveDisplayTotal;
+
               paymentStatus =
                 paySummary.status === 'paid'
-                  ? `✅ ชำระแล้ว / Paid (${
-                      logData?.paid_timestamp
-                        ? new Date(logData.paid_timestamp).toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' })
-                        : 'เรียบร้อย'
-                    })`
+                  ? prevUnpaidTotal > 0
+                    ? `✅ ชำระรอบปัจจุบันแล้ว (⚠️ แต่ยังค้างรอบก่อนหน้า ${prevUnpaidTotal.toLocaleString('th-TH', {
+                        minimumFractionDigits: 2,
+                      })} บ.)`
+                    : `✅ ชำระแล้ว / Paid (${
+                        logData?.paid_timestamp
+                          ? new Date(logData.paid_timestamp).toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' })
+                          : 'เรียบร้อย'
+                      })`
                   : paySummary.status === 'partial'
                   ? `🟡 ชำระบางส่วน / Partial (จ่ายแล้ว ${paySummary.paidAmount.toLocaleString('th-TH', {
                       minimumFractionDigits: 2,
-                    })} บ. • คงเหลือ ${paySummary.remainingAmount.toLocaleString('th-TH', {
+                    })} บ. • คงเหลือ ${grandRemainingDue.toLocaleString('th-TH', {
                       minimumFractionDigits: 2,
                     })} บ.)`
                   : `⏳ รอชำระ / Unpaid (ครบกำหนดวันที่ / Due: ${dueDay})`;
 
               multiRoomList.push({
                 roomNo: formatRoomNo(targetRoom.room_no),
-                amount: bill.total_amount,
-                isPaid: !!logData?.is_paid,
+                amount: effectiveDisplayTotal,
+                isPaid: paySummary.status === 'paid' && prevUnpaidTotal === 0,
               });
             }
 
@@ -1172,8 +1232,18 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
             });
           }
 
-          const renderSingleTemplate = (template: string, calc: (typeof roomCalculations)[0]) => {
-            return (template || '')
+          const isBillRule =
+            mode === 'system_bill' ||
+            (matchedRule.keyword || '').includes('บิล') ||
+            (matchedRule.keyword || '').toLowerCase().includes('bill');
+
+          const renderSingleTemplate = (
+            template: string,
+            calc: (typeof roomCalculations)[0],
+            isPrimaryBubble = true
+          ) => {
+            const hadExtraTag = (template || '').includes('{extra_items}');
+            let out = (template || '')
               .replace(/\{meter_photo\}/g, '')
               .replace(/ค่าน้ำ\+บำบัด:/g, 'ค่าน้ำประปา:')
               .replace(/\{condo_name\}/g, condoName)
@@ -1204,6 +1274,11 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
               .replace(/\{fund_summary\}/g, fundSummaryText)
               .replace(/\{building_finance\}/g, buildingFinanceText)
               .trim();
+
+            if (isBillRule && isPrimaryBubble && !hadExtraTag && calc.extraItems.trim()) {
+              out += `\n\n📌 รายการค่าปรับ / ยอดค้างชำระ:\n${calc.extraItems.trim()}`;
+            }
+            return out;
           };
 
           const ruleBubblesRaw: string[] =
@@ -1217,17 +1292,17 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
           if (!isPerRoomMode) {
             // General rules (custom_text, system_fund, system_finance)
             // Send each bubble as its own separate message balloon!
-            for (const b of ruleBubblesRaw) {
-              const rendered = renderSingleTemplate(b, roomCalculations[0]);
+            ruleBubblesRaw.forEach((b, idx) => {
+              const rendered = renderSingleTemplate(b, roomCalculations[0], idx === 0);
               if (rendered) renderedTexts.push(rendered);
-            }
+            });
           } else if (roomCalculations.length <= 1) {
             // Single room mode (or not registered yet)
             // Send each bubble as its own separate message balloon! (No combining with join)
-            for (const b of ruleBubblesRaw) {
-              const rendered = renderSingleTemplate(b, roomCalculations[0]);
+            ruleBubblesRaw.forEach((b, idx) => {
+              const rendered = renderSingleTemplate(b, roomCalculations[0], idx === 0);
               if (rendered) renderedTexts.push(rendered);
-            }
+            });
           } else {
             // Multiple linked rooms (e.g. 2 or more rooms)
             if (mode === 'system_bill' || matchedRule.keyword.includes('บิล') || matchedRule.keyword.includes('bill')) {
