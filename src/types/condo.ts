@@ -114,6 +114,7 @@ export interface CondoConfig {
   LINE_QR_IMAGE_URL?: string;
   BANK_QR_NOTE?: string;
   LINE_QR_NOTE?: string;
+  INVOICE_FOOTER_NOTE?: string;
   LATE_FEE_MANUAL_LOCKS?: string;
   LAST_LATE_FEE_SYNC?: string;
   [key: string]: string | undefined;

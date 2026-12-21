@@ -1,7 +1,7 @@
 'use client';
 
 // Main Application Page for Condo 674 Management System
-// Version 2.32 - Clear Inline Drafts & Sync allYearLogs on Save, Show Prior Arrears in Multi-Room Cards
+// Version 2.33 - Editable Multiline Bilingual LINE QR Note & Dynamic {due_day}/{due_day_en} Invoice Footer Note
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
@@ -25,7 +25,12 @@ import {
 import { DEFAULT_LINE_TEMPLATES, renderTemplatePrimaryText } from '@/utils/lineTemplates';
 import { generatePromptPayQRDataUrl } from '@/utils/promptpay';
 import { RoomDetailModal } from '@/components/RoomDetailModal';
-import { PrintBills4PerA4 } from '@/components/PrintBills4PerA4';
+import {
+  PrintBills4PerA4,
+  DEFAULT_LINE_QR_NOTE,
+  DEFAULT_INVOICE_FOOTER_NOTE,
+  formatEnglishOrdinal,
+} from '@/components/PrintBills4PerA4';
 import { PaymentModal } from '@/components/PaymentModal';
 import { ExpenseModal } from '@/components/ExpenseModal';
 import { MeterReadingModal } from '@/components/MeterReadingModal';
@@ -176,7 +181,8 @@ export default function AdminCondoApp() {
   const [isUploadingBankQr, setIsUploadingBankQr] = useState(false);
   const [showPrintLineQr, setShowPrintLineQr] = useState(true);
   const [lineQrImageUrl, setLineQrImageUrl] = useState('');
-  const [lineQrNote, setLineQrNote] = useState('โอนเงินต้องส่งสลิปเข้าไลน์เท่านั้น');
+  const [lineQrNote, setLineQrNote] = useState(DEFAULT_LINE_QR_NOTE);
+  const [invoiceFooterNote, setInvoiceFooterNote] = useState(DEFAULT_INVOICE_FOOTER_NOTE);
   const [isUploadingLineQr, setIsUploadingLineQr] = useState(false);
   const [settingsSaved, setSettingsSaved] = useState(false);
 
@@ -216,7 +222,16 @@ export default function AdminCondoApp() {
         setBankQrNote(configMap.BANK_QR_NOTE !== undefined ? configMap.BANK_QR_NOTE : 'สแกนจ่ายค่าห้อง');
         setShowPrintLineQr(configMap.SHOW_PRINT_LINE_QR !== 'false');
         setLineQrImageUrl(configMap.LINE_QR_IMAGE_URL || '');
-        setLineQrNote(configMap.LINE_QR_NOTE !== undefined ? configMap.LINE_QR_NOTE : 'โอนเงินต้องส่งสลิปเข้าไลน์เท่านั้น');
+        setLineQrNote(
+          configMap.LINE_QR_NOTE !== undefined && configMap.LINE_QR_NOTE.trim() !== ''
+            ? configMap.LINE_QR_NOTE
+            : DEFAULT_LINE_QR_NOTE
+        );
+        setInvoiceFooterNote(
+          configMap.INVOICE_FOOTER_NOTE !== undefined && configMap.INVOICE_FOOTER_NOTE.trim() !== ''
+            ? configMap.INVOICE_FOOTER_NOTE
+            : DEFAULT_INVOICE_FOOTER_NOTE
+        );
       }
 
       const { data: roomsData } = await supabase
@@ -1574,6 +1589,7 @@ export default function AdminCondoApp() {
         { key: 'SHOW_PRINT_LINE_QR', value: showPrintLineQr ? 'true' : 'false' },
         { key: 'LINE_QR_IMAGE_URL', value: lineQrImageUrl },
         { key: 'LINE_QR_NOTE', value: lineQrNote },
+        { key: 'INVOICE_FOOTER_NOTE', value: invoiceFooterNote },
       ];
 
       for (const item of updates) {
@@ -1602,6 +1618,7 @@ export default function AdminCondoApp() {
         SHOW_PRINT_LINE_QR: showPrintLineQr ? 'true' : 'false',
         LINE_QR_IMAGE_URL: lineQrImageUrl,
         LINE_QR_NOTE: lineQrNote,
+        INVOICE_FOOTER_NOTE: invoiceFooterNote,
       }));
 
       setSettingsSaved(true);
@@ -5357,15 +5374,15 @@ export default function AdminCondoApp() {
                               <label className="text-slate-700 font-bold block text-[11px] mb-1">
                                 💬 ข้อความกำกับ / หมายเหตุข้าง QR LINE OA (เน้นย้ำลูกบ้าน)
                               </label>
-                              <input
-                                type="text"
+                              <textarea
+                                rows={3}
                                 value={lineQrNote}
                                 onChange={(e) => setLineQrNote(e.target.value)}
-                                placeholder="เช่น โอนเงินต้องส่งสลิปเข้าไลน์เท่านั้น"
-                                className="w-full border rounded-lg p-2 text-xs bg-white text-slate-800 font-medium"
+                                placeholder="พิมพ์หมายเหตุส่งสลิป 2 ภาษา (แยกบรรทัดไทย/อังกฤษได้)"
+                                className="w-full border rounded-lg p-2 text-xs bg-white text-slate-800 font-medium resize-y"
                               />
                               <p className="text-[10px] text-blue-700 font-semibold mt-1">
-                                ✓ ข้อความนี้จะแสดงอย่างเด่นชัดข้างๆ รูป QR Code LINE ในบิลตอนพิมพ์
+                                ✓ ข้อความนี้จะแสดงอย่างเด่นชัดข้างๆ รูป QR Code LINE ในบิลตอนพิมพ์ (รองรับหลายบรรทัด ไทย/อังกฤษ)
                               </p>
                             </div>
                           </div>
@@ -5375,19 +5392,37 @@ export default function AdminCondoApp() {
                   </div>
                 </div>
 
-                <div className="border-t pt-3">
-                  <label className="text-slate-700 font-bold block mb-1">วันที่ครบกำหนดชำระของทุกเดือน (เลยวันนี้จะตีเป็นค้างชำระอัตโนมัติ)</label>
-                  <select
-                    value={dueDay}
-                    onChange={(e) => setDueDay(e.target.value)}
-                    className="w-full border rounded-lg p-2 font-bold bg-white"
-                  >
-                    {Array.from({ length: 28 }, (_, i) => String(i + 1)).map((d) => (
-                      <option key={d} value={d}>
-                        วันที่ {d} ของทุกเดือน
-                      </option>
-                    ))}
-                  </select>
+                <div className="border-t pt-3 space-y-3">
+                  <div>
+                    <label className="text-slate-700 font-bold block mb-1">วันที่ครบกำหนดชำระของทุกเดือน (เลยวันนี้จะตีเป็นค้างชำระอัตโนมัติ)</label>
+                    <select
+                      value={dueDay}
+                      onChange={(e) => setDueDay(e.target.value)}
+                      className="w-full border rounded-lg p-2 font-bold bg-white"
+                    >
+                      {Array.from({ length: 28 }, (_, i) => String(i + 1)).map((d) => (
+                        <option key={d} value={d}>
+                          วันที่ {d} ของทุกเดือน
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-slate-700 font-bold block mb-1">
+                      ⚠️ หมายเหตุท้ายใบแจ้งหนี้ (ค่าปรับล่าช้า / ค่าดำเนินการติดตาม — แสดงเฉพาะใบแจ้งหนี้)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={invoiceFooterNote}
+                      onChange={(e) => setInvoiceFooterNote(e.target.value)}
+                      placeholder="รองรับ {due_day} และ {due_day_en}..."
+                      className="w-full border rounded-lg p-2 text-xs bg-white text-slate-800 font-medium resize-y"
+                    />
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      💡 รองรับตัวแปรอัตโนมัติ: <code className="bg-slate-100 px-1 rounded font-bold">{'{due_day}'}</code> (แสดงเป็น <b>{dueDay}</b>) และ <code className="bg-slate-100 px-1 rounded font-bold">{'{due_day_en}'}</code> (แสดงเป็น <b>{formatEnglishOrdinal(Number(dueDay) || 10)}</b>) — เปลี่ยนตามวันที่ครบกำหนดชำระด้านบนให้อัตโนมัติ
+                    </p>
+                  </div>
                 </div>
 
                 <button

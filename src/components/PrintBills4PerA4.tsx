@@ -1,11 +1,49 @@
 'use client';
 
 // Printable 4-Bills-Per-A4 Component (Invoices & Receipts)
-// Version 1.11 - Structured Two-Section Invoice Layout (Current Period + Previous Arrears & Late Fees Breakdown)
+// Version 1.12 - Clean 3-Zone Invoice Bottom Layout, Dynamic {due_day}/{due_day_en} Footer Note, Full Bank Account Name & Tight 4-per-A4 Fit
 
 import React, { useState, useMemo } from 'react';
 import { BillCalculationResult, CondoConfig, Room, MeterLog } from '@/types/condo';
 import { generateReceiptNo, getLogPaymentSummary, PriorUnpaidSummary } from '@/utils/billing';
+
+export const DEFAULT_LINE_QR_NOTE =
+  'หมายเหตุ: เมื่อชำระเงินแล้ว (ทั้งโอนเงินและเงินสด) กรุณาส่งหลักฐานการชำระมาที่แชท LINE ด้านข้างนี้ทุกครั้ง หากไม่ส่งหลักฐาน ระบบจะถือว่ายังไม่ชำระและบันทึกเป็นยอดค้างชำระค่ะ\n' +
+  'Note: After paying (bank transfer or cash), please send your payment proof to the LINE chat on the side. Without proof, your payment will be recorded as unpaid/overdue.';
+
+export const DEFAULT_INVOICE_FOOTER_NOTE =
+  '⚠️ หมายเหตุ: หากชำระหลังวันที่ {due_day} ของเดือน มีค่าปรับล่าช้า วันละ 50 บาท และกรณีมีเจ้าหน้าที่ติดตามยอดค้างชำระ มีค่าดำเนินการเพิ่ม 100 บาท/ห้อง นะคะ\n' +
+  '⚠️ Note: Payments made after the {due_day_en} incur a late fee of 50 THB/day. If staff follow-up is required, an additional 100 THB/room fee will apply.';
+
+export function formatEnglishOrdinal(day: number): string {
+  const mod100 = day % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${day}th`;
+  switch (day % 10) {
+    case 1:
+      return `${day}st`;
+    case 2:
+      return `${day}nd`;
+    case 3:
+      return `${day}rd`;
+    default:
+      return `${day}th`;
+  }
+}
+
+function renderDynamicInvoiceNote(template: string, dueDay: number, dueDate: string): string {
+  return template
+    .replace(/\*\*/g, '')
+    .replace(/\{due_day\}/g, String(dueDay))
+    .replace(/\{due_day_en\}/g, formatEnglishOrdinal(dueDay))
+    .replace(/\{due_date\}/g, dueDate);
+}
+
+function splitNoteLines(text: string): string[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !/^[─━—\-_=]{3,}$/.test(line));
+}
 
 interface PrintBillsProps {
   bills: BillCalculationResult[];
@@ -330,7 +368,16 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                 const lineQrUrl = config.LINE_QR_IMAGE_URL || '';
                 const bankQrUrl = config.BANK_QR_IMAGE_URL || '';
                 const bankQrNote = config.BANK_QR_NOTE || 'สแกนจ่ายค่าห้อง';
-                const lineQrNote = config.LINE_QR_NOTE || 'โอนเงินต้องส่งสลิปเข้าไลน์เท่านั้น';
+                const dueDayNum = Number(config.BILL_DUE_DAY) || 10;
+                const rawLineQrNote = (config.LINE_QR_NOTE || '').trim() || DEFAULT_LINE_QR_NOTE;
+                const renderedLineQrNoteLines = splitNoteLines(
+                  renderDynamicInvoiceNote(rawLineQrNote, dueDayNum, bill.due_date)
+                );
+                const rawInvoiceFooterNote =
+                  (config.INVOICE_FOOTER_NOTE || '').trim() || DEFAULT_INVOICE_FOOTER_NOTE;
+                const renderedInvoiceFooterLines = splitNoteLines(
+                  renderDynamicInvoiceNote(rawInvoiceFooterNote, dueDayNum, bill.due_date)
+                );
                 const hasBankQr = !!bankQrUrl;
                 const hasLineQr = showLineQr && !!lineQrUrl;
                 const receiptFooterText = config.RECEIPT_FOOTER_TEXT || 'ออกแบบใบเสร็จรับเงิน ออกโดย วชิรดา';
@@ -338,28 +385,28 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                 return (
                   <div
                     key={bill.room_no}
-                    className="p-3 border border-dashed border-black flex flex-col justify-between text-black text-xs box-border bg-white"
+                    className="p-2.5 border border-dashed border-black flex flex-col justify-between text-black text-xs box-border bg-white print:h-[143mm] print:overflow-hidden"
                     style={{ minHeight: '140mm' }}
                   >
                     {/* Header (100% Black & White) */}
                     <div>
-                      <div className="flex justify-between items-start border-b-2 border-black pb-1.5 mb-1.5">
+                      <div className="flex justify-between items-start border-b-2 border-black pb-1 mb-1">
                         <div>
-                          <div className="font-bold text-sm text-black">{condoName}</div>
+                          <div className="font-bold text-sm text-black leading-tight">{condoName}</div>
                           <div className="text-[10px] font-bold text-black">
                             {isReceipt ? 'ใบเสร็จรับเงิน / RECEIPT' : 'ใบแจ้งหนี้ประจำเดือน / INVOICE'}
                           </div>
                         </div>
                         <div className="text-right">
-                          <div className="font-extrabold text-black text-sm border border-black px-2 py-0.5 rounded bg-neutral-100 inline-block">
+                          <div className="font-extrabold text-black text-sm border border-black px-2 py-0.5 rounded bg-neutral-100 inline-block leading-tight">
                             ห้อง / Room {bill.formatted_room}
                           </div>
-                          <div className="text-[10px] text-neutral-800 mt-0.5 font-mono">เลขที่ / No: {docNo}</div>
+                          <div className="text-[9.5px] text-neutral-800 mt-0.5 font-mono">เลขที่ / No: {docNo}</div>
                         </div>
                       </div>
 
                       {/* Period & Due Date */}
-                      <div className="flex justify-between border border-black bg-neutral-100 px-2 py-1 rounded mb-1.5 text-[11px] text-black">
+                      <div className="flex justify-between border border-black bg-neutral-100 px-2 py-0.5 rounded mb-1 text-[10.5px] text-black">
                         <div>
                           <span>รอบบิล / Period: </span>
                           <span className="font-bold">{bill.period}</span>
@@ -386,7 +433,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                       </div>
 
                       {/* Meter Info Box */}
-                      <div className="border border-black rounded p-1.5 mb-1.5 bg-white text-[11px] text-black">
+                      <div className="border border-black rounded px-2 py-0.5 mb-1 bg-white text-[10.5px] text-black">
                         <div className="flex justify-between items-center">
                           <span>
                             เลขมิเตอร์น้ำ / Meter: <b>{bill.prev_meter} ➔ {bill.curr_meter}</b>
@@ -527,16 +574,16 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
 
                     {/* Total & Payment Section (Black & White High-Contrast) */}
                     <div>
-                      <div className="border-2 border-black bg-neutral-100 text-black p-2 rounded flex justify-between items-center mb-1.5">
+                      <div className="border-2 border-black bg-neutral-100 text-black px-2 py-1.5 rounded flex justify-between items-center mb-1">
                         <div>
-                          <div className="text-[11px] font-bold text-black">
+                          <div className="text-[11px] font-bold text-black leading-tight">
                             {isReceipt
                               ? 'ยอดรับชำระสุทธิ'
                               : isPartialInvoice
                               ? 'ยอดคงเหลือที่ต้องชำระ'
                               : 'ยอดรวมที่ต้องชำระทั้งสิ้น'}
                           </div>
-                          <div className="text-[9px] font-semibold text-neutral-700">
+                          <div className="text-[8.5px] font-semibold text-neutral-700 leading-tight">
                             {isReceipt
                               ? 'TOTAL RECEIVED'
                               : isPartialInvoice
@@ -545,7 +592,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                           </div>
                         </div>
                         <div className="text-right">
-                          <span className="text-lg font-extrabold text-black font-mono">
+                          <span className="text-lg font-extrabold text-black font-mono leading-none">
                             {effectiveTotalForBox.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
                           </span>
                           <span className="text-[10px] font-bold text-black ml-1">บาท/THB</span>
@@ -569,16 +616,16 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                           </div>
                         </div>
                       ) : (
-                        <div className="flex gap-2 items-center bg-white p-1 rounded border border-black text-black">
+                        <div className="flex gap-2 items-center bg-white p-1.5 rounded border border-black text-black">
                           {/* 1. Bank Payment QR (ONLY if user uploaded bank QR image) */}
                           {hasBankQr && (
                             <div className="flex flex-col items-center shrink-0">
                               <img
                                 src={bankQrUrl}
                                 alt="Bank Transfer QR"
-                                className={`${hasLineQr ? 'w-16 h-16' : 'w-22 h-22'} border border-black rounded bg-white p-0.5 object-contain`}
+                                className="w-14 h-14 border border-black rounded bg-white p-0.5 object-contain"
                               />
-                              <span className="text-[7.5px] font-bold mt-0.5 text-center max-w-[70px] truncate leading-tight">
+                              <span className="text-[7px] font-bold mt-0.5 text-center max-w-[60px] truncate leading-tight">
                                 {bankQrNote || 'QR โอนเงิน'}
                               </span>
                             </div>
@@ -590,41 +637,60 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                               <img
                                 src={lineQrUrl}
                                 alt="LINE OA QR"
-                                className={`${hasBankQr ? 'w-16 h-16' : 'w-22 h-22'} border border-black rounded bg-white p-0.5 object-contain`}
+                                className={`${hasBankQr ? 'w-14 h-14' : 'w-16 h-16'} border border-black rounded bg-white p-0.5 object-contain`}
                               />
-                              <span className="text-[7.5px] font-bold mt-0.5 text-center max-w-[80px] leading-tight">
+                              <span className="text-[7.5px] font-bold mt-0.5 text-center max-w-[68px] leading-tight">
                                 LINE OA
                               </span>
                             </div>
                           )}
 
-                          {/* Bank details & instructions */}
-                          <div className="text-[9px] leading-tight flex-1 text-black min-w-0">
-                            {/* Prominently Emphasized Note Next to QR */}
-                            <div className="font-extrabold text-[9.5px] text-black border-b border-black pb-0.5 mb-1 leading-snug">
-                              📌 {lineQrNote || 'โอนเงินต้องส่งสลิปเข้าไลน์เท่านั้น'}
+                          {/* Bank details & bilingual slip submission instructions */}
+                          <div className="flex-1 min-w-0 space-y-1 text-black">
+                            <div className="border-b border-black pb-1 text-[8.5px] leading-tight">
+                              <div>
+                                <span className="font-bold">โอน / Bank:</span> {bankName} •{' '}
+                                <span className="font-mono font-extrabold text-[9.5px]">{bankAccNo}</span>
+                              </div>
+                              <div className="font-semibold break-words">{bankAccName}</div>
+                              {bill.contribution_after > 0 && (
+                                <div className="font-semibold text-[8px] mt-0.5">
+                                  เครดิตคงเหลือ / Credit: {bill.contribution_after.toLocaleString()} ฿
+                                </div>
+                              )}
                             </div>
 
-                            <div className="truncate">โอน: {bankName}</div>
-                            <div className="font-mono font-bold text-[10px] truncate">{bankAccNo}</div>
-                            <div className="truncate">{bankAccName}</div>
-                            {bill.contribution_after > 0 && (
-                              <div className="font-semibold text-[8px] mt-0.5 truncate">
-                                เครดิต / Credit: {bill.contribution_after.toLocaleString()} ฿
-                              </div>
-                            )}
+                            <div className="text-[7.5px] leading-[1.28] text-black whitespace-pre-line break-words space-y-0.5">
+                              {renderedLineQrNoteLines.map((line, idx) => (
+                                <div
+                                  key={idx}
+                                  className={idx === 0 ? 'font-bold' : 'font-normal text-neutral-900'}
+                                >
+                                  {idx === 0 ? `📌 ${line}` : line}
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         </div>
                       )}
 
                       {/* Notes / Footer */}
-                      <div className="mt-1 text-[9px] text-black text-center border-t border-neutral-400 pt-0.5">
-                        <div>
-                          {isReceipt
-                            ? receiptFooterText
-                            : `โปรดชำระภายในวันที่ ${bill.due_date} หากโอนแล้วแจ้งสลิปทาง LINE OA / Please pay by due date & notify via LINE OA`}
+                      {isReceipt ? (
+                        <div className="mt-1 text-[9px] text-black text-center border-t border-neutral-400 pt-0.5">
+                          <div>{receiptFooterText}</div>
                         </div>
-                      </div>
+                      ) : (
+                        <div className="mt-1 border-t border-black pt-1 text-[7.5px] leading-[1.28] text-black space-y-0.5 break-words">
+                          {renderedInvoiceFooterLines.map((line, idx) => (
+                            <div
+                              key={idx}
+                              className={idx === 0 ? 'font-bold' : 'font-normal text-neutral-900'}
+                            >
+                              {line}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
