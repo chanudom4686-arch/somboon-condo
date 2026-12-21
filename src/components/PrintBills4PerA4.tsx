@@ -1,7 +1,7 @@
 'use client';
 
 // Printable 4-Bills-Per-A4 / 2-Bills-Per-A4 (A5) Component (Invoices & Receipts)
-// Version 1.13 - Redesigned Readable 4-per-A4 (Larger Fonts) & 2-per-A4 (Extra-Large A5) Toggle, Unified Info Strip, Full-Width Bank Info & Concise Bilingual Notes
+// Version 1.14 - Full English Bank Name (Kasikornbank), Centered Footer Policy & Remove All Bullet Points
 
 import React, { useState, useMemo } from 'react';
 import { BillCalculationResult, CondoConfig, Room, MeterLog } from '@/types/condo';
@@ -12,8 +12,22 @@ export const DEFAULT_LINE_QR_NOTE =
   'Send payment proof (transfer/cash) via this LINE; otherwise unpaid.';
 
 export const DEFAULT_INVOICE_FOOTER_NOTE =
-  '⚠️ หลังวันที่ {due_day}: ปรับ 50 บ./วัน • ติดตามยอดค้าง +100 บ./ห้อง\n' +
-  'After {due_day_en}: 50 THB/day late fee • Follow-up +100 THB/room';
+  '⚠️ หลังวันที่ {due_day}: ปรับ 50 บ./วัน | ติดตามยอดค้าง +100 บ./ห้อง\n' +
+  'After {due_day_en}: 50 THB/day late fee | Follow-up +100 THB/room';
+
+function formatBankNameBilingual(name: string): string {
+  const clean = (name || '').trim();
+  if (!clean) return 'ธนาคารกสิกรไทย (Kasikornbank)';
+  if (/[A-Za-z]/.test(clean)) return clean;
+  if (clean.includes('กสิกร')) return `${clean} (Kasikornbank)`;
+  if (clean.includes('ไทยพาณิชย์')) return `${clean} (SCB)`;
+  if (clean.includes('กรุงเทพ')) return `${clean} (Bangkok Bank)`;
+  if (clean.includes('กรุงไทย')) return `${clean} (Krungthai Bank)`;
+  if (clean.includes('กรุงศรี')) return `${clean} (Krungsri)`;
+  if (clean.includes('ออมสิน')) return `${clean} (GSB)`;
+  if (clean.includes('ทหารไทยธนชาต') || clean.includes('ทีทีบี')) return `${clean} (ttb)`;
+  return clean;
+}
 
 export function formatEnglishOrdinal(day: number): string {
   const mod100 = day % 100;
@@ -33,6 +47,7 @@ export function formatEnglishOrdinal(day: number): string {
 function renderDynamicInvoiceNote(template: string, dueDay: number, dueDate: string): string {
   return template
     .replace(/\*\*/g, '')
+    .replace(/\s*•\s*/g, ' | ')
     .replace(/\{due_day\}/g, String(dueDay))
     .replace(/\{due_day_en\}/g, formatEnglishOrdinal(dueDay))
     .replace(/\{due_date\}/g, dueDate);
@@ -385,6 +400,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                 const log = logMap[bill.room_no];
                 const condoName = config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์';
                 const bankName = config.BANK_NAME || 'ธนาคารกสิกรไทย';
+                const displayBankName = formatBankNameBilingual(bankName);
                 const bankAccNo = config.BANK_ACCOUNT_NO || 'xxx-x-xxxxx-x';
                 const bankAccName = config.BANK_ACCOUNT_NAME || 'นิติบุคคลอาคารชุด สมบูรณ์คอนโดทาวน์';
                 const isReceipt = docType === 'receipt';
@@ -717,7 +733,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                               {bill.outstanding_balance > 0 && (
                                 <tr className="border-b border-neutral-300 font-semibold">
                                   <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
-                                    • {is2Up ? 'ยอดค้างชำระยกมา / Outstanding Balance' : 'ค้างยกมา / Arrears'}
+                                    {is2Up ? 'ยอดค้างชำระยกมา / Outstanding Balance' : 'ค้างยกมา / Arrears'}
                                   </td>
                                   <td
                                     className={`text-right font-mono whitespace-nowrap ${
@@ -733,7 +749,6 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                                   {pu.principalRemaining > 0 && (
                                     <tr className="border-b border-neutral-300 font-semibold">
                                       <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
-                                        •{' '}
                                         {is2Up
                                           ? `ค้างชำระรอบ ${pu.period}${
                                               pu.paidAmount > 0
@@ -758,7 +773,6 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                                   {pu.lateFeeRemaining > 0 && (
                                     <tr className="border-b border-neutral-300 font-semibold">
                                       <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
-                                        •{' '}
                                         {!pu.isManualLocked && pu.daysLate > 0
                                           ? is2Up
                                             ? `ค่าปรับล่าช้ารอบ ${pu.period} (${pu.daysLate} วัน × ${pu.dailyRate} บ.${
@@ -882,7 +896,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                             {is2Up ? (
                               <>
                                 <div>
-                                  <b>โอนเงิน:</b> {bankName}{' '}
+                                  <b>โอนเงิน:</b> {displayBankName}{' '}
                                   <span className="font-mono font-extrabold text-[14px] ml-1">
                                     {bankAccNo}
                                   </span>
@@ -898,11 +912,11 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                               </>
                             ) : (
                               <>
-                                <div className="flex justify-between items-baseline gap-1">
-                                  <span>
-                                    <b>โอน:</b> {bankName}
+                                <div className="flex flex-wrap justify-between items-baseline gap-x-1">
+                                  <span className="text-[9px]">
+                                    <b>โอน:</b> {displayBankName}
                                   </span>
-                                  <span className="font-mono font-extrabold text-[11.5px]">
+                                  <span className="font-mono font-extrabold text-[11px] whitespace-nowrap">
                                     {bankAccNo}
                                   </span>
                                 </div>
@@ -997,7 +1011,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                         </div>
                       ) : (
                         <div
-                          className={`border-t border-black pt-0.5 break-words space-y-0.5 ${
+                          className={`border-t border-black pt-0.5 text-center break-words space-y-0.5 ${
                             is2Up ? 'text-[11px] leading-[1.35]' : 'text-[8.8px] leading-[1.25]'
                           }`}
                         >
