@@ -1,7 +1,7 @@
 'use client';
 
 // Printable 4-Bills-Per-A4 / 2-Bills-Per-A4 (A5) Component (Invoices & Receipts)
-// Version 1.14 - Full English Bank Name (Kasikornbank), Centered Footer Policy & Remove All Bullet Points
+// Version 1.15 - Larger & Bolder Bank Transfer Info (Bank Name, Account No., Account Name & Credit)
 
 import React, { useState, useMemo } from 'react';
 import { BillCalculationResult, CondoConfig, Room, MeterLog } from '@/types/condo';
@@ -889,22 +889,22 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                           <div
                             className={`border-b border-black ${
                               is2Up
-                                ? 'pb-1 mb-1.5 flex flex-wrap justify-between items-baseline gap-2 text-[12px]'
-                                : 'pb-0.5 mb-1 text-[9.5px] leading-[1.25]'
+                                ? 'pb-1.5 mb-1.5 flex flex-wrap justify-between items-baseline gap-2 text-[13.5px]'
+                                : 'pb-1 mb-1 space-y-0.5'
                             }`}
                           >
                             {is2Up ? (
                               <>
                                 <div>
-                                  <b>โอนเงิน:</b> {displayBankName}{' '}
-                                  <span className="font-mono font-extrabold text-[14px] ml-1">
+                                  <span className="font-bold">โอนเงิน: {displayBankName}</span>
+                                  <span className="font-mono font-black text-[17px] tracking-wide ml-1.5">
                                     {bankAccNo}
                                   </span>
                                 </div>
-                                <div className="font-bold">
+                                <div className="font-bold text-[12.5px]">
                                   ชื่อบัญชี: {bankAccName}
                                   {bill.contribution_after > 0 && (
-                                    <span className="font-semibold text-[11px] ml-1">
+                                    <span className="font-semibold text-[11.5px] ml-1">
                                       (เครดิต {bill.contribution_after.toLocaleString()} ฿)
                                     </span>
                                   )}
@@ -912,18 +912,16 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                               </>
                             ) : (
                               <>
-                                <div className="flex flex-wrap justify-between items-baseline gap-x-1">
-                                  <span className="text-[9px]">
-                                    <b>โอน:</b> {displayBankName}
-                                  </span>
-                                  <span className="font-mono font-extrabold text-[11px] whitespace-nowrap">
-                                    {bankAccNo}
-                                  </span>
+                                <div className="text-[11px] font-bold leading-tight">
+                                  โอน: {displayBankName}
                                 </div>
-                                <div className="flex justify-between items-baseline gap-1 text-[9px] font-semibold">
+                                <div className="font-mono font-black text-[14px] tracking-wide leading-tight">
+                                  {bankAccNo}
+                                </div>
+                                <div className="flex flex-wrap justify-between items-baseline gap-x-1.5 text-[10.5px] font-bold leading-tight">
                                   <span className="break-words">{bankAccName}</span>
                                   {bill.contribution_after > 0 && (
-                                    <span className="whitespace-nowrap text-[8.5px]">
+                                    <span className="whitespace-nowrap text-[10px]">
                                       เครดิต {bill.contribution_after.toLocaleString()}฿
                                     </span>
                                   )}
