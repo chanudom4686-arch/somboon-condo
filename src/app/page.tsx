@@ -1,7 +1,7 @@
 'use client';
 
 // Main Application Page for Condo 674 Management System
-// Version 2.33 - Editable Multiline Bilingual LINE QR Note & Dynamic {due_day}/{due_day_en} Invoice Footer Note
+// Version 2.34 - Synced With Redesigned 4-per-A4 & 2-per-A4 (A5) Readable Invoice Layout
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';

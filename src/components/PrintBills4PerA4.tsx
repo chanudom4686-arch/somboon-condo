@@ -1,19 +1,19 @@
 'use client';
 
-// Printable 4-Bills-Per-A4 Component (Invoices & Receipts)
-// Version 1.12 - Clean 3-Zone Invoice Bottom Layout, Dynamic {due_day}/{due_day_en} Footer Note, Full Bank Account Name & Tight 4-per-A4 Fit
+// Printable 4-Bills-Per-A4 / 2-Bills-Per-A4 (A5) Component (Invoices & Receipts)
+// Version 1.13 - Redesigned Readable 4-per-A4 (Larger Fonts) & 2-per-A4 (Extra-Large A5) Toggle, Unified Info Strip, Full-Width Bank Info & Concise Bilingual Notes
 
 import React, { useState, useMemo } from 'react';
 import { BillCalculationResult, CondoConfig, Room, MeterLog } from '@/types/condo';
 import { generateReceiptNo, getLogPaymentSummary, PriorUnpaidSummary } from '@/utils/billing';
 
 export const DEFAULT_LINE_QR_NOTE =
-  'หมายเหตุ: เมื่อชำระเงินแล้ว (ทั้งโอนเงินและเงินสด) กรุณาส่งหลักฐานการชำระมาที่แชท LINE ด้านข้างนี้ทุกครั้ง หากไม่ส่งหลักฐาน ระบบจะถือว่ายังไม่ชำระและบันทึกเป็นยอดค้างชำระค่ะ\n' +
-  'Note: After paying (bank transfer or cash), please send your payment proof to the LINE chat on the side. Without proof, your payment will be recorded as unpaid/overdue.';
+  'ส่งหลักฐานการจ่าย (โอน/สด) ที่ LINE ด้านข้างทุกครั้ง (ไม่ส่งหลักฐาน = ถือว่ายังไม่ชำระ)\n' +
+  'Send payment proof (transfer/cash) via this LINE; otherwise unpaid.';
 
 export const DEFAULT_INVOICE_FOOTER_NOTE =
-  '⚠️ หมายเหตุ: หากชำระหลังวันที่ {due_day} ของเดือน มีค่าปรับล่าช้า วันละ 50 บาท และกรณีมีเจ้าหน้าที่ติดตามยอดค้างชำระ มีค่าดำเนินการเพิ่ม 100 บาท/ห้อง นะคะ\n' +
-  '⚠️ Note: Payments made after the {due_day_en} incur a late fee of 50 THB/day. If staff follow-up is required, an additional 100 THB/room fee will apply.';
+  '⚠️ หลังวันที่ {due_day}: ปรับ 50 บ./วัน • ติดตามยอดค้าง +100 บ./ห้อง\n' +
+  'After {due_day_en}: 50 THB/day late fee • Follow-up +100 THB/room';
 
 export function formatEnglishOrdinal(day: number): string {
   const mod100 = day % 100;
@@ -95,12 +95,12 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
   logMap = {},
   priorUnpaidMap = {},
   config,
-  qrMap,
   docType: initialDocType = 'invoice',
   preselectedRoomNos = [],
   onClose,
 }) => {
   const [docType, setDocType] = useState<'invoice' | 'receipt'>(initialDocType);
+  const [billsPerPage, setBillsPerPage] = useState<4 | 2>(4);
   const [excludeProblemRooms, setExcludeProblemRooms] = useState<boolean>(
     preselectedRoomNos.length === 0
   );
@@ -109,6 +109,8 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
   const [onlyNoLine, setOnlyNoLine] = useState<boolean>(false);
   const [onlyWithPriorArrears, setOnlyWithPriorArrears] = useState<boolean>(false);
   const [roomSearch, setRoomSearch] = useState<string>('');
+
+  const is2Up = billsPerPage === 2;
 
   const priorArrearsRoomCount = useMemo(
     () => bills.filter((b) => (priorUnpaidMap[b.room_no]?.total || 0) > 0).length,
@@ -154,6 +156,8 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
     });
   }, [bills, roomMap, logMap, priorUnpaidMap, docType, excludeProblemRooms, onlySelected, onlyUnpaid, onlyNoLine, onlyWithPriorArrears, preselectedRoomNos, roomSearch]);
 
+  const totalPages = Math.max(1, Math.ceil(filteredBills.length / billsPerPage));
+
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm overflow-y-auto print:static print:inset-auto print:z-auto print:bg-white print:overflow-visible print:backdrop-blur-none">
       {/* Top Bar for Screen Preview */}
@@ -163,10 +167,11 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
             {docType === 'receipt'
               ? '🧾 พิมพ์ใบเสร็จรับเงินขาว-ดำ (RECEIPT)'
               : '🖨️ พิมพ์ใบแจ้งหนี้ขาว-ดำ (INVOICE)'}{' '}
-            (แสดง {filteredBills.length} ห้อง / {Math.max(1, Math.ceil(filteredBills.length / 4))} แผ่น A4)
+            (แสดง {filteredBills.length} ห้อง / {totalPages} แผ่น A4)
           </h2>
           <p className="text-xs text-slate-500">
-            โหมดพิมพ์ขาว-ดำคมชัด (Black & White) จัดหน้า 4 ใบต่อ 1 แผ่น A4 พร้อมเส้นประสำหรับตัดแจก
+            โหมดพิมพ์ขาว-ดำคมชัด • จัดหน้า {billsPerPage} ใบต่อ 1 แผ่น A4{' '}
+            {is2Up ? '(ขนาด A5 ตัวใหญ่พิเศษ อ่านง่ายสุด)' : '(ตัวหนังสือใหญ่กระชับ ประหยัดกระดาษ)'} พร้อมเส้นประตัดแจก
           </p>
         </div>
 
@@ -180,6 +185,30 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
             <option value="invoice">📄 ใบแจ้งหนี้ (INVOICE - ขาวดำ)</option>
             <option value="receipt">🧾 ใบเสร็จรับเงิน (RECEIPT - ขาวดำ)</option>
           </select>
+
+          {/* Page Density Toggle: 4-up vs 2-up (A5 Extra-Large) */}
+          <div className="inline-flex rounded-lg border-2 border-slate-800 overflow-hidden bg-slate-100 font-bold">
+            <button
+              type="button"
+              onClick={() => setBillsPerPage(4)}
+              className={`px-3 py-1.5 transition cursor-pointer ${
+                billsPerPage === 4 ? 'bg-slate-900 text-white' : 'text-slate-800 hover:bg-slate-200'
+              }`}
+              title="พิมพ์ 4 ใบต่อ 1 แผ่น A4 (ประหยัดกระดาษ ฟอนต์ใหญ่กระชับ)"
+            >
+              4 ใบ / A4
+            </button>
+            <button
+              type="button"
+              onClick={() => setBillsPerPage(2)}
+              className={`px-3 py-1.5 transition cursor-pointer ${
+                billsPerPage === 2 ? 'bg-slate-900 text-white' : 'text-slate-800 hover:bg-slate-200'
+              }`}
+              title="พิมพ์ 2 ใบต่อ 1 แผ่น A4 (ขนาด A5 ตัวหนังสือใหญ่พิเศษ)"
+            >
+              2 ใบ / A4 (A5 ใหญ่)
+            </button>
+          </div>
 
           {preselectedRoomNos.length > 0 && (
             <label className="flex items-center gap-1.5 bg-slate-200 text-slate-900 px-3 py-1.5 rounded-lg cursor-pointer font-bold">
@@ -257,7 +286,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
 
           <button
             onClick={() => window.print()}
-            className="px-4 py-2 bg-slate-900 hover:bg-black text-white font-bold rounded-lg shadow flex items-center gap-1.5 text-xs sm:text-sm"
+            className="px-4 py-2 bg-slate-900 hover:bg-black text-white font-bold rounded-lg shadow flex items-center gap-1.5 text-xs sm:text-sm cursor-pointer"
           >
             <span>🖨️ สั่งพิมพ์ขาว-ดำ / บันทึก PDF</span>
           </button>
@@ -265,7 +294,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
           {onClose && (
             <button
               onClick={onClose}
-              className="px-3 py-2 border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg text-xs sm:text-sm font-medium"
+              className="px-3 py-2 border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg text-xs sm:text-sm font-medium cursor-pointer"
             >
               ปิดหน้าต่าง
             </button>
@@ -304,10 +333,16 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
               page-break-inside: avoid;
               break-inside: avoid;
               display: grid;
-              grid-template-columns: 1fr 1fr;
-              grid-template-rows: 1fr 1fr;
               box-sizing: border-box;
               background: white !important;
+            }
+            .a4-page-4up {
+              grid-template-columns: 1fr 1fr;
+              grid-template-rows: 1fr 1fr;
+            }
+            .a4-page-2up {
+              grid-template-columns: 1fr;
+              grid-template-rows: 1fr 1fr;
             }
             .a4-page:last-child {
               page-break-after: auto;
@@ -320,28 +355,36 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
               min-height: 297mm;
               background: white;
               margin-bottom: 20px;
-              box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.15);
+              box-shadow: 0 4px 10px -1px rgba(0, 0, 0, 0.18);
               display: grid;
-              grid-template-columns: 1fr 1fr;
-              grid-template-rows: 1fr 1fr;
               padding: 5mm;
               box-sizing: border-box;
+            }
+            .a4-page-4up {
+              grid-template-columns: 1fr 1fr;
+              grid-template-rows: 1fr 1fr;
+            }
+            .a4-page-2up {
+              grid-template-columns: 1fr;
+              grid-template-rows: 1fr 1fr;
             }
           }
         `,
           }}
         />
 
-        {Array.from({ length: Math.max(1, Math.ceil(filteredBills.length / 4)) }).map((_, pageIdx) => {
-          const pageBills = filteredBills.slice(pageIdx * 4, pageIdx * 4 + 4);
+        {Array.from({ length: totalPages }).map((_, pageIdx) => {
+          const pageBills = filteredBills.slice(
+            pageIdx * billsPerPage,
+            pageIdx * billsPerPage + billsPerPage
+          );
 
           return (
-            <div key={pageIdx} className="a4-page">
+            <div key={pageIdx} className={`a4-page ${is2Up ? 'a4-page-2up' : 'a4-page-4up'}`}>
               {pageBills.map((bill) => {
-                const qrUrl = qrMap[bill.room_no] || '';
                 const log = logMap[bill.room_no];
-                const condoName = config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์ (674)';
-                const bankName = config.BANK_NAME || 'กสิกรไทย';
+                const condoName = config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์';
+                const bankName = config.BANK_NAME || 'ธนาคารกสิกรไทย';
                 const bankAccNo = config.BANK_ACCOUNT_NO || 'xxx-x-xxxxx-x';
                 const bankAccName = config.BANK_ACCOUNT_NAME || 'นิติบุคคลอาคารชุด สมบูรณ์คอนโดทาวน์';
                 const isReceipt = docType === 'receipt';
@@ -349,8 +392,12 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                 const isPartialInvoice = !isReceipt && paySummary.status === 'partial';
                 const priorUnpaid = !isReceipt ? priorUnpaidMap[bill.room_no] : undefined;
                 const priorUnpaidTotal = priorUnpaid?.total || 0;
-                const hasPriorSection = !isReceipt && (bill.outstanding_balance > 0 || (!!priorUnpaid && priorUnpaid.items.length > 0));
-                const currentPeriodSubtotal = isPartialInvoice ? paySummary.remainingAmount : bill.total_amount;
+                const hasPriorSection =
+                  !isReceipt &&
+                  (bill.outstanding_balance > 0 || (!!priorUnpaid && priorUnpaid.items.length > 0));
+                const currentPeriodSubtotal = isPartialInvoice
+                  ? paySummary.remainingAmount
+                  : bill.total_amount;
                 const effectiveTotalForBox = isReceipt
                   ? bill.total_amount
                   : isPartialInvoice
@@ -359,11 +406,19 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                 const fmtAmt = (n: number) =>
                   n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
                 const docNo = isReceipt ? generateReceiptNo(bill.invoice_no, 1) : bill.invoice_no;
-                const customLineItems = getPrintableCustomItems(bill.special_items_note, bill.special_items);
+                const customLineItems = getPrintableCustomItems(
+                  bill.special_items_note,
+                  bill.special_items
+                );
                 const paidMethodLabel =
                   log?.paid_type === 'cash' || log?.paid_type === 'เงินสด'
                     ? 'เงินสด (Cash)'
                     : 'โอนเงินเข้าบัญชีธนาคาร (Bank Transfer)';
+                const paidDateStr = log?.paid_timestamp
+                  ? new Date(log.paid_timestamp).toLocaleDateString('th-TH', {
+                      timeZone: 'Asia/Bangkok',
+                    })
+                  : new Date().toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' });
                 const showLineQr = config.SHOW_PRINT_LINE_QR !== 'false';
                 const lineQrUrl = config.LINE_QR_IMAGE_URL || '';
                 const bankQrUrl = config.BANK_QR_IMAGE_URL || '';
@@ -380,153 +435,295 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                 );
                 const hasBankQr = !!bankQrUrl;
                 const hasLineQr = showLineQr && !!lineQrUrl;
-                const receiptFooterText = config.RECEIPT_FOOTER_TEXT || 'ออกแบบใบเสร็จรับเงิน ออกโดย วชิรดา';
+                const receiptFooterText =
+                  config.RECEIPT_FOOTER_TEXT || 'ออกแบบใบเสร็จรับเงิน ออกโดย วชิรดา';
 
                 return (
                   <div
                     key={bill.room_no}
-                    className="p-2.5 border border-dashed border-black flex flex-col justify-between text-black text-xs box-border bg-white print:h-[143mm] print:overflow-hidden"
+                    className={`${
+                      is2Up ? 'px-5 py-4' : 'p-2.5'
+                    } border border-dashed border-black flex flex-col justify-between text-black box-border bg-white print:h-[143mm] print:overflow-hidden`}
                     style={{ minHeight: '140mm' }}
                   >
-                    {/* Header (100% Black & White) */}
+                    {/* TOP CONTENT */}
                     <div>
-                      <div className="flex justify-between items-start border-b-2 border-black pb-1 mb-1">
+                      {/* Header */}
+                      <div
+                        className={`flex justify-between items-start border-b-2 border-black ${
+                          is2Up ? 'pb-1.5 mb-2' : 'pb-1 mb-1'
+                        }`}
+                      >
                         <div>
-                          <div className="font-bold text-sm text-black leading-tight">{condoName}</div>
-                          <div className="text-[10px] font-bold text-black">
-                            {isReceipt ? 'ใบเสร็จรับเงิน / RECEIPT' : 'ใบแจ้งหนี้ประจำเดือน / INVOICE'}
+                          <div
+                            className={`font-extrabold text-black leading-tight ${
+                              is2Up ? 'text-[19px]' : 'text-[13.5px]'
+                            }`}
+                          >
+                            {condoName}
+                          </div>
+                          <div
+                            className={`font-bold text-neutral-800 ${
+                              is2Up ? 'text-[12px]' : 'text-[9.5px]'
+                            }`}
+                          >
+                            {isReceipt
+                              ? is2Up
+                                ? 'ใบเสร็จรับเงิน / OFFICIAL RECEIPT'
+                                : 'ใบเสร็จรับเงิน / RECEIPT'
+                              : is2Up
+                              ? 'ใบแจ้งหนี้ประจำเดือน / MONTHLY INVOICE'
+                              : 'ใบแจ้งหนี้ / INVOICE'}
                           </div>
                         </div>
                         <div className="text-right">
-                          <div className="font-extrabold text-black text-sm border border-black px-2 py-0.5 rounded bg-neutral-100 inline-block leading-tight">
-                            ห้อง / Room {bill.formatted_room}
+                          <div
+                            className={`font-extrabold text-black border border-black rounded bg-neutral-100 inline-block leading-tight ${
+                              is2Up ? 'text-[17px] px-2.5 py-0.5' : 'text-[13px] px-1.5 py-0.5'
+                            }`}
+                          >
+                            {is2Up ? `ห้อง / Room ${bill.formatted_room}` : `ห้อง ${bill.formatted_room}`}
                           </div>
-                          <div className="text-[9.5px] text-neutral-800 mt-0.5 font-mono">เลขที่ / No: {docNo}</div>
+                          <div
+                            className={`text-neutral-700 mt-0.5 font-mono ${
+                              is2Up ? 'text-[11px]' : 'text-[8.5px]'
+                            }`}
+                          >
+                            {is2Up ? `เลขที่ / No: ${docNo}` : docNo}
+                          </div>
                         </div>
                       </div>
 
-                      {/* Period & Due Date */}
-                      <div className="flex justify-between border border-black bg-neutral-100 px-2 py-0.5 rounded mb-1 text-[10.5px] text-black">
-                        <div>
-                          <span>รอบบิล / Period: </span>
-                          <span className="font-bold">{bill.period}</span>
+                      {/* Unified Period + Due Date + Meter Info Strip */}
+                      {is2Up ? (
+                        <div className="flex justify-between items-center border-[1.5px] border-black bg-neutral-100 rounded px-2.5 py-1.5 mb-2 text-[12.5px] text-black">
+                          <div>
+                            <b>รอบบิล:</b> {bill.period} &nbsp;|&nbsp;{' '}
+                            {isReceipt ? (
+                              <>
+                                <b>วันที่ชำระ / Paid:</b> <u className="font-bold">{paidDateStr}</u>
+                              </>
+                            ) : (
+                              <>
+                                <b>ครบกำหนด / Due:</b> <u className="font-bold">{bill.due_date}</u>
+                              </>
+                            )}
+                          </div>
+                          <div>
+                            <b>มิเตอร์:</b>{' '}
+                            <span className="font-mono font-bold">
+                              {bill.prev_meter} ➔ {bill.curr_meter}
+                            </span>{' '}
+                            &nbsp;|&nbsp; <b>ใช้:</b> {bill.units_used} หน่วย
+                          </div>
                         </div>
-                        <div>
-                          {isReceipt ? (
-                            <>
-                              <span>วันที่ชำระ / Paid Date: </span>
-                              <span className="font-bold underline">
-                                {log?.paid_timestamp
-                                  ? new Date(log.paid_timestamp).toLocaleDateString('th-TH', {
-                                      timeZone: 'Asia/Bangkok',
-                                    })
-                                  : new Date().toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' })}
+                      ) : (
+                        <div className="border border-black bg-neutral-100 rounded px-1.5 py-0.5 mb-1 text-[10.5px] leading-[1.35] text-black">
+                          <div className="flex justify-between">
+                            <span>
+                              <b>รอบ:</b> {bill.period}
+                            </span>
+                            <span>
+                              {isReceipt ? (
+                                <>
+                                  <b>ชำระวันที่:</b> <u className="font-bold">{paidDateStr}</u>
+                                </>
+                              ) : (
+                                <>
+                                  <b>ครบกำหนด / Due:</b> <u className="font-bold">{bill.due_date}</u>
+                                </>
+                              )}
+                            </span>
+                          </div>
+                          <div className="flex justify-between border-t border-dotted border-neutral-500 mt-0.5 pt-0.5">
+                            <span>
+                              <b>มิเตอร์:</b>{' '}
+                              <span className="font-mono font-bold">
+                                {bill.prev_meter}➔{bill.curr_meter}
                               </span>
-                            </>
-                          ) : (
-                            <>
-                              <span>ครบกำหนด / Due Date: </span>
-                              <span className="font-bold underline">{bill.due_date}</span>
-                            </>
-                          )}
+                            </span>
+                            <span>
+                              <b>ใช้น้ำ:</b> {bill.units_used} หน่วย
+                            </span>
+                          </div>
                         </div>
-                      </div>
+                      )}
 
-                      {/* Meter Info Box */}
-                      <div className="border border-black rounded px-2 py-0.5 mb-1 bg-white text-[10.5px] text-black">
-                        <div className="flex justify-between items-center">
-                          <span>
-                            เลขมิเตอร์น้ำ / Meter: <b>{bill.prev_meter} ➔ {bill.curr_meter}</b>
-                          </span>
-                          <span className="font-bold">ใช้น้ำ / Used: {bill.units_used} หน่วย (Units)</span>
-                        </div>
-                      </div>
-
-                      {/* Calculation Breakdown Table (Pure Black & White) */}
-                      <table className={`w-full mb-1.5 text-black ${hasPriorSection ? 'text-[10.5px]' : 'text-[11px]'}`}>
+                      {/* Calculation Breakdown Table */}
+                      <table
+                        className={`w-full border-collapse mb-1 text-black ${
+                          is2Up ? 'text-[13px]' : 'text-[11px] leading-[1.28]'
+                        }`}
+                      >
                         <tbody>
                           {!isReceipt && (
                             <tr className="bg-neutral-100 border-y border-black">
-                              <td colSpan={2} className="py-0.5 px-1 font-bold text-[10px]">
-                                รายการรอบปัจจุบัน ({bill.period}) / Current Period
+                              <td
+                                colSpan={2}
+                                className={`font-bold ${
+                                  is2Up ? 'py-1 px-1.5 text-[11.5px]' : 'py-0.5 px-1 text-[9.5px]'
+                                }`}
+                              >
+                                {is2Up
+                                  ? `รายการรอบปัจจุบัน (${bill.period}) / Current Period`
+                                  : `รอบปัจจุบัน (${bill.period}) / Current Period`}
                               </td>
                             </tr>
                           )}
                           <tr className="border-b border-neutral-300">
-                            <td className="py-0.5">
-                              1. ค่าน้ำประปา / Water Supply ({bill.units_used} หน่วย × {bill.water_rate} ฿)
+                            <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
+                              {is2Up
+                                ? `1. ค่าน้ำประปา / Water Supply (${bill.units_used} หน่วย × ${bill.water_rate} ฿)`
+                                : `1. ค่าน้ำ / Water (${bill.units_used}×${bill.water_rate})`}
                             </td>
-                            <td className="text-right font-mono font-medium whitespace-nowrap">
+                            <td
+                              className={`text-right font-mono font-semibold whitespace-nowrap ${
+                                is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'
+                              }`}
+                            >
                               {fmtAmt(bill.water_amount)}
                             </td>
                           </tr>
                           <tr className="border-b border-neutral-300">
-                            <td className="py-0.5">
-                              2. ค่าบำบัดน้ำเสีย / Wastewater ({bill.units_used} หน่วย × {bill.wastewater_rate} ฿)
+                            <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
+                              {is2Up
+                                ? `2. ค่าบำบัดน้ำเสีย / Wastewater (${bill.units_used} หน่วย × ${bill.wastewater_rate} ฿)`
+                                : `2. บำบัดน้ำเสีย / Waste (${bill.units_used}×${bill.wastewater_rate})`}
                             </td>
-                            <td className="text-right font-mono font-medium whitespace-nowrap">
+                            <td
+                              className={`text-right font-mono font-semibold whitespace-nowrap ${
+                                is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'
+                              }`}
+                            >
                               {fmtAmt(bill.wastewater_amount)}
                             </td>
                           </tr>
                           <tr className="border-b border-neutral-300">
-                            <td className="py-0.5">3. ค่าส่วนกลาง / Common Area Fee</td>
-                            <td className="text-right font-mono font-medium whitespace-nowrap">
+                            <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
+                              {is2Up
+                                ? '3. ค่าส่วนกลางประจำเดือน / Common Area Fee'
+                                : '3. ค่าส่วนกลาง / Common Fee'}
+                            </td>
+                            <td
+                              className={`text-right font-mono font-semibold whitespace-nowrap ${
+                                is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'
+                              }`}
+                            >
                               {fmtAmt(bill.common_fee)}
                             </td>
                           </tr>
                           {customLineItems.map((cItem, cIdx) => (
                             <tr key={cIdx} className="border-b border-neutral-300 font-semibold">
-                              <td className="py-0.5">
+                              <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
                                 {cIdx + 4}. {cItem.label}
                               </td>
-                              <td className="text-right font-mono whitespace-nowrap">
-                                {cItem.amount > 0 ? `+${fmtAmt(cItem.amount)}` : fmtAmt(cItem.amount)}
+                              <td
+                                className={`text-right font-mono whitespace-nowrap ${
+                                  is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'
+                                }`}
+                              >
+                                {cItem.amount > 0
+                                  ? `+${fmtAmt(cItem.amount)}`
+                                  : fmtAmt(cItem.amount)}
                               </td>
                             </tr>
                           ))}
                           {(bill.late_fee || 0) > 0 && (
                             <tr className="border-b border-neutral-300 font-semibold">
-                              <td className="py-0.5">เบี้ยปรับชำระล่าช้า / Late Payment Fee</td>
-                              <td className="text-right font-mono whitespace-nowrap">+{fmtAmt(bill.late_fee)}</td>
+                              <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
+                                {is2Up
+                                  ? 'เบี้ยปรับชำระล่าช้า / Late Payment Fee'
+                                  : 'ค่าปรับล่าช้า / Late Fee'}
+                              </td>
+                              <td
+                                className={`text-right font-mono whitespace-nowrap ${
+                                  is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'
+                                }`}
+                              >
+                                +{fmtAmt(bill.late_fee)}
+                              </td>
                             </tr>
                           )}
                           {bill.contribution_deducted > 0 && (
                             <tr className="border-b border-neutral-300 font-semibold">
-                              <td className="py-0.5">★ หักเครดิตสมทบทุน / Fund Credit</td>
-                              <td className="text-right font-mono whitespace-nowrap">-{fmtAmt(bill.contribution_deducted)}</td>
+                              <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
+                                ★ หักเครดิตสมทบทุน / Fund Credit
+                              </td>
+                              <td
+                                className={`text-right font-mono whitespace-nowrap ${
+                                  is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'
+                                }`}
+                              >
+                                -{fmtAmt(bill.contribution_deducted)}
+                              </td>
                             </tr>
                           )}
                           {bill.prepaid_deducted > 0 && (
                             <tr className="border-b border-neutral-300 font-semibold">
-                              <td className="py-0.5">★ หักเงินฝากล่วงหน้า / Prepaid Deposit</td>
-                              <td className="text-right font-mono whitespace-nowrap">-{fmtAmt(bill.prepaid_deducted)}</td>
+                              <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
+                                ★ หักเงินฝากล่วงหน้า / Prepaid Deposit
+                              </td>
+                              <td
+                                className={`text-right font-mono whitespace-nowrap ${
+                                  is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'
+                                }`}
+                              >
+                                -{fmtAmt(bill.prepaid_deducted)}
+                              </td>
                             </tr>
                           )}
                           {isPartialInvoice && (
                             <tr className="border-b border-neutral-300 font-semibold">
-                              <td className="py-0.5">ชำระแล้วบางส่วน / Partial Paid</td>
-                              <td className="text-right font-mono whitespace-nowrap">-{fmtAmt(paySummary.paidAmount)}</td>
+                              <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
+                                ชำระแล้วบางส่วน / Partial Paid
+                              </td>
+                              <td
+                                className={`text-right font-mono whitespace-nowrap ${
+                                  is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'
+                                }`}
+                              >
+                                -{fmtAmt(paySummary.paidAmount)}
+                              </td>
                             </tr>
                           )}
                           {hasPriorSection && (
                             <>
                               <tr className="border-b border-black font-bold">
-                                <td className="py-0.5 pl-2">
-                                  รวมค่าใช้จ่ายรอบปัจจุบัน / Current Period Subtotal
+                                <td className={is2Up ? 'py-1 pl-4 pr-1.5' : 'py-0.5 pl-2 pr-0.5'}>
+                                  {is2Up
+                                    ? 'รวมค่าใช้จ่ายรอบปัจจุบัน / Current Period Subtotal'
+                                    : 'รวมรอบปัจจุบัน / Subtotal'}
                                 </td>
-                                <td className="text-right font-mono whitespace-nowrap">
+                                <td
+                                  className={`text-right font-mono whitespace-nowrap ${
+                                    is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'
+                                  }`}
+                                >
                                   {fmtAmt(currentPeriodSubtotal)}
                                 </td>
                               </tr>
                               <tr className="bg-neutral-100 border-b border-black">
-                                <td colSpan={2} className="pt-1 pb-0.5 px-1 font-bold text-[10px]">
-                                  ยอดค้างชำระและค่าปรับจากรอบก่อน / Previous Arrears & Late Fees
+                                <td
+                                  colSpan={2}
+                                  className={`font-bold ${
+                                    is2Up ? 'py-1 px-1.5 text-[11.5px]' : 'py-0.5 px-1 text-[9.5px]'
+                                  }`}
+                                >
+                                  {is2Up
+                                    ? 'ยอดค้างชำระและค่าปรับจากรอบก่อน / Previous Arrears & Late Fees'
+                                    : 'ค้างชำระและค่าปรับ / Previous Arrears'}
                                 </td>
                               </tr>
                               {bill.outstanding_balance > 0 && (
                                 <tr className="border-b border-neutral-300 font-semibold">
-                                  <td className="py-0.5">• ยอดค้างชำระยกมา / Outstanding Balance</td>
-                                  <td className="text-right font-mono whitespace-nowrap">
+                                  <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
+                                    • {is2Up ? 'ยอดค้างชำระยกมา / Outstanding Balance' : 'ค้างยกมา / Arrears'}
+                                  </td>
+                                  <td
+                                    className={`text-right font-mono whitespace-nowrap ${
+                                      is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'
+                                    }`}
+                                  >
                                     +{fmtAmt(bill.outstanding_balance)}
                                   </td>
                                 </tr>
@@ -535,31 +732,50 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                                 <React.Fragment key={pu.period}>
                                   {pu.principalRemaining > 0 && (
                                     <tr className="border-b border-neutral-300 font-semibold">
-                                      <td className="py-0.5">
-                                        • ยอดค้างชำระรอบ {pu.period}
-                                        {pu.paidAmount > 0 ? ` (ชำระแล้ว ${pu.paidAmount.toLocaleString()} บ.)` : ''} / Unpaid Balance ({pu.period})
+                                      <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
+                                        •{' '}
+                                        {is2Up
+                                          ? `ค้างชำระรอบ ${pu.period}${
+                                              pu.paidAmount > 0
+                                                ? ` (ชำระแล้ว ${pu.paidAmount.toLocaleString()} บ.)`
+                                                : ''
+                                            } / Unpaid Balance`
+                                          : `ค้าง ${pu.period}${
+                                              pu.paidAmount > 0
+                                                ? ` (จ่ายแล้ว ${pu.paidAmount.toLocaleString()})`
+                                                : ''
+                                            } / Arrears`}
                                       </td>
-                                      <td className="text-right font-mono whitespace-nowrap">
+                                      <td
+                                        className={`text-right font-mono whitespace-nowrap ${
+                                          is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'
+                                        }`}
+                                      >
                                         +{fmtAmt(pu.principalRemaining)}
                                       </td>
                                     </tr>
                                   )}
                                   {pu.lateFeeRemaining > 0 && (
                                     <tr className="border-b border-neutral-300 font-semibold">
-                                      <td className="py-0.5 leading-tight">
-                                        <div>
-                                          • ค่าปรับล่าช้ารอบ {pu.period}{' '}
-                                          {!pu.isManualLocked && pu.daysLate > 0
-                                            ? `(เกินกำหนด ${pu.daysLate} วัน × ${pu.dailyRate} บ.${pu.rolloverInterestFee > 0 ? ' + ดอกเบี้ย 2%' : ''})`
-                                            : '(ตามอัตราที่นิติฯ กำหนด)'}
-                                        </div>
-                                        <div className="text-[9.5px] font-normal text-neutral-800 pl-2">
-                                          {!pu.isManualLocked && pu.daysLate > 0
-                                            ? `Late Fee ${pu.period} (${pu.daysLate} days × ${pu.dailyRate} ฿/day${pu.rolloverInterestFee > 0 ? ' + 2% interest' : ''})`
-                                            : `Late Fee ${pu.period}`}
-                                        </div>
+                                      <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
+                                        •{' '}
+                                        {!pu.isManualLocked && pu.daysLate > 0
+                                          ? is2Up
+                                            ? `ค่าปรับล่าช้ารอบ ${pu.period} (${pu.daysLate} วัน × ${pu.dailyRate} บ.${
+                                                pu.rolloverInterestFee > 0 ? ' + 2%' : ''
+                                              }) / Late Fee`
+                                            : `ปรับ ${pu.period} (${pu.daysLate} วัน×${pu.dailyRate}${
+                                                pu.rolloverInterestFee > 0 ? '+2%' : ''
+                                              }) / Late`
+                                          : is2Up
+                                          ? `ค่าปรับล่าช้ารอบ ${pu.period} (ตามอัตราที่นิติฯ กำหนด) / Late Fee`
+                                          : `ปรับ ${pu.period} / Late Fee`}
                                       </td>
-                                      <td className="text-right font-mono align-top pt-0.5 whitespace-nowrap">
+                                      <td
+                                        className={`text-right font-mono whitespace-nowrap ${
+                                          is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'
+                                        }`}
+                                      >
                                         +{fmtAmt(pu.lateFeeRemaining)}
                                       </td>
                                     </tr>
@@ -572,35 +788,69 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                       </table>
                     </div>
 
-                    {/* Total & Payment Section (Black & White High-Contrast) */}
+                    {/* BOTTOM 3 ZONES */}
                     <div>
-                      <div className="border-2 border-black bg-neutral-100 text-black px-2 py-1.5 rounded flex justify-between items-center mb-1">
+                      {/* Zone 1: Total Box */}
+                      <div
+                        className={`border-2 border-black bg-neutral-100 text-black rounded flex justify-between items-center ${
+                          is2Up ? 'px-3 py-2 mb-2' : 'px-2 py-1 mb-1'
+                        }`}
+                      >
                         <div>
-                          <div className="text-[11px] font-bold text-black leading-tight">
+                          <div
+                            className={`font-extrabold text-black leading-tight ${
+                              is2Up ? 'text-[14px]' : 'text-[11px]'
+                            }`}
+                          >
                             {isReceipt
                               ? 'ยอดรับชำระสุทธิ'
                               : isPartialInvoice
                               ? 'ยอดคงเหลือที่ต้องชำระ'
-                              : 'ยอดรวมที่ต้องชำระทั้งสิ้น'}
+                              : is2Up
+                              ? 'ยอดรวมที่ต้องชำระทั้งสิ้น'
+                              : 'ยอดรวมที่ต้องชำระ'}
                           </div>
-                          <div className="text-[8.5px] font-semibold text-neutral-700 leading-tight">
+                          <div
+                            className={`font-bold text-neutral-700 leading-tight ${
+                              is2Up ? 'text-[10px]' : 'text-[8px]'
+                            }`}
+                          >
                             {isReceipt
                               ? 'TOTAL RECEIVED'
                               : isPartialInvoice
                               ? 'REMAINING DUE'
-                              : 'TOTAL AMOUNT DUE'}
+                              : is2Up
+                              ? 'TOTAL AMOUNT DUE'
+                              : 'TOTAL DUE'}
                           </div>
                         </div>
                         <div className="text-right">
-                          <span className="text-lg font-extrabold text-black font-mono leading-none">
-                            {effectiveTotalForBox.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                          <span
+                            className={`font-black text-black font-mono leading-none ${
+                              is2Up ? 'text-[24px]' : 'text-[18px]'
+                            }`}
+                          >
+                            {effectiveTotalForBox.toLocaleString('th-TH', {
+                              minimumFractionDigits: 2,
+                            })}
                           </span>
-                          <span className="text-[10px] font-bold text-black ml-1">บาท/THB</span>
+                          <span
+                            className={`font-bold text-black ml-1 ${
+                              is2Up ? 'text-[12px]' : 'text-[9.5px]'
+                            }`}
+                          >
+                            {is2Up ? 'บาท / THB' : 'บ.'}
+                          </span>
                         </div>
                       </div>
 
+                      {/* Zone 2: Receipt Box OR Bank Full-Width Top + QR + Concise Proof Note */}
                       {isReceipt ? (
-                        <div className="bg-white border border-black p-2 rounded text-[10px] text-black flex justify-between items-center">
+                        <div
+                          className={`bg-white border border-black rounded text-black flex justify-between items-center ${
+                            is2Up ? 'p-3 text-[12px]' : 'p-2 text-[10px]'
+                          }`}
+                        >
                           <div className="space-y-0.5">
                             <div className="font-bold text-black">
                               ✓ ได้รับชำระเงินเรียบร้อยแล้ว / Paid Successfully{' '}
@@ -616,55 +866,117 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                           </div>
                         </div>
                       ) : (
-                        <div className="flex gap-2 items-center bg-white p-1.5 rounded border border-black text-black">
-                          {/* 1. Bank Payment QR (ONLY if user uploaded bank QR image) */}
-                          {hasBankQr && (
-                            <div className="flex flex-col items-center shrink-0">
-                              <img
-                                src={bankQrUrl}
-                                alt="Bank Transfer QR"
-                                className="w-14 h-14 border border-black rounded bg-white p-0.5 object-contain"
-                              />
-                              <span className="text-[7px] font-bold mt-0.5 text-center max-w-[60px] truncate leading-tight">
-                                {bankQrNote || 'QR โอนเงิน'}
-                              </span>
-                            </div>
-                          )}
-
-                          {/* 2. LINE OA QR Code (If enabled and uploaded) */}
-                          {hasLineQr && (
-                            <div className="flex flex-col items-center shrink-0">
-                              <img
-                                src={lineQrUrl}
-                                alt="LINE OA QR"
-                                className={`${hasBankQr ? 'w-14 h-14' : 'w-16 h-16'} border border-black rounded bg-white p-0.5 object-contain`}
-                              />
-                              <span className="text-[7.5px] font-bold mt-0.5 text-center max-w-[68px] leading-tight">
-                                LINE OA
-                              </span>
-                            </div>
-                          )}
-
-                          {/* Bank details & bilingual slip submission instructions */}
-                          <div className="flex-1 min-w-0 space-y-1 text-black">
-                            <div className="border-b border-black pb-1 text-[8.5px] leading-tight">
-                              <div>
-                                <span className="font-bold">โอน / Bank:</span> {bankName} •{' '}
-                                <span className="font-mono font-extrabold text-[9.5px]">{bankAccNo}</span>
-                              </div>
-                              <div className="font-semibold break-words">{bankAccName}</div>
-                              {bill.contribution_after > 0 && (
-                                <div className="font-semibold text-[8px] mt-0.5">
-                                  เครดิตคงเหลือ / Credit: {bill.contribution_after.toLocaleString()} ฿
+                        <div
+                          className={`bg-white border border-black rounded text-black ${
+                            is2Up ? 'px-3 py-2 mb-1.5' : 'px-1.5 py-1 mb-1'
+                          }`}
+                        >
+                          {/* Full-Width Bank Info Top Strip (No truncation!) */}
+                          <div
+                            className={`border-b border-black ${
+                              is2Up
+                                ? 'pb-1 mb-1.5 flex flex-wrap justify-between items-baseline gap-2 text-[12px]'
+                                : 'pb-0.5 mb-1 text-[9.5px] leading-[1.25]'
+                            }`}
+                          >
+                            {is2Up ? (
+                              <>
+                                <div>
+                                  <b>โอนเงิน:</b> {bankName}{' '}
+                                  <span className="font-mono font-extrabold text-[14px] ml-1">
+                                    {bankAccNo}
+                                  </span>
                                 </div>
-                              )}
-                            </div>
+                                <div className="font-bold">
+                                  ชื่อบัญชี: {bankAccName}
+                                  {bill.contribution_after > 0 && (
+                                    <span className="font-semibold text-[11px] ml-1">
+                                      (เครดิต {bill.contribution_after.toLocaleString()} ฿)
+                                    </span>
+                                  )}
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="flex justify-between items-baseline gap-1">
+                                  <span>
+                                    <b>โอน:</b> {bankName}
+                                  </span>
+                                  <span className="font-mono font-extrabold text-[11.5px]">
+                                    {bankAccNo}
+                                  </span>
+                                </div>
+                                <div className="flex justify-between items-baseline gap-1 text-[9px] font-semibold">
+                                  <span className="break-words">{bankAccName}</span>
+                                  {bill.contribution_after > 0 && (
+                                    <span className="whitespace-nowrap text-[8.5px]">
+                                      เครดิต {bill.contribution_after.toLocaleString()}฿
+                                    </span>
+                                  )}
+                                </div>
+                              </>
+                            )}
+                          </div>
 
-                            <div className="text-[7.5px] leading-[1.28] text-black whitespace-pre-line break-words space-y-0.5">
+                          {/* QR + Concise Proof Submission Note */}
+                          <div className={`flex items-center ${is2Up ? 'gap-3' : 'gap-1.5'}`}>
+                            {hasBankQr && (
+                              <div className="flex flex-col items-center shrink-0">
+                                <img
+                                  src={bankQrUrl}
+                                  alt="Bank Transfer QR"
+                                  className={`${
+                                    is2Up ? 'w-20 h-20' : 'w-[54px] h-[54px]'
+                                  } border border-black rounded bg-white p-0.5 object-contain`}
+                                />
+                                <span
+                                  className={`font-bold mt-0.5 text-center leading-tight ${
+                                    is2Up ? 'text-[9px] max-w-[82px]' : 'text-[7px] max-w-[56px] truncate'
+                                  }`}
+                                >
+                                  {bankQrNote || 'QR โอนเงิน'}
+                                </span>
+                              </div>
+                            )}
+
+                            {hasLineQr && (
+                              <div className="flex flex-col items-center shrink-0">
+                                <img
+                                  src={lineQrUrl}
+                                  alt="LINE OA QR"
+                                  className={`${
+                                    is2Up
+                                      ? 'w-20 h-20'
+                                      : hasBankQr
+                                      ? 'w-[54px] h-[54px]'
+                                      : 'w-[58px] h-[58px]'
+                                  } border border-black rounded bg-white p-0.5 object-contain`}
+                                />
+                                <span
+                                  className={`font-extrabold mt-0.5 text-center leading-tight ${
+                                    is2Up ? 'text-[9px]' : 'text-[7.5px]'
+                                  }`}
+                                >
+                                  LINE OA
+                                </span>
+                              </div>
+                            )}
+
+                            <div
+                              className={`flex-1 min-w-0 break-words space-y-0.5 ${
+                                is2Up ? 'text-[11.5px] leading-[1.4]' : 'text-[8.8px] leading-[1.3]'
+                              }`}
+                            >
                               {renderedLineQrNoteLines.map((line, idx) => (
                                 <div
                                   key={idx}
-                                  className={idx === 0 ? 'font-bold' : 'font-normal text-neutral-900'}
+                                  className={
+                                    idx === 0
+                                      ? 'font-bold text-black'
+                                      : is2Up
+                                      ? 'text-[10.5px] font-normal text-neutral-800'
+                                      : 'text-[7.9px] font-normal text-neutral-800'
+                                  }
                                 >
                                   {idx === 0 ? `📌 ${line}` : line}
                                 </div>
@@ -674,17 +986,31 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                         </div>
                       )}
 
-                      {/* Notes / Footer */}
+                      {/* Zone 3: Footer Policy */}
                       {isReceipt ? (
-                        <div className="mt-1 text-[9px] text-black text-center border-t border-neutral-400 pt-0.5">
+                        <div
+                          className={`mt-1 text-black text-center border-t border-neutral-400 pt-0.5 ${
+                            is2Up ? 'text-[11px]' : 'text-[9px]'
+                          }`}
+                        >
                           <div>{receiptFooterText}</div>
                         </div>
                       ) : (
-                        <div className="mt-1 border-t border-black pt-1 text-[7.5px] leading-[1.28] text-black space-y-0.5 break-words">
+                        <div
+                          className={`border-t border-black pt-0.5 break-words space-y-0.5 ${
+                            is2Up ? 'text-[11px] leading-[1.35]' : 'text-[8.8px] leading-[1.25]'
+                          }`}
+                        >
                           {renderedInvoiceFooterLines.map((line, idx) => (
                             <div
                               key={idx}
-                              className={idx === 0 ? 'font-bold' : 'font-normal text-neutral-900'}
+                              className={
+                                idx === 0
+                                  ? 'font-bold text-black'
+                                  : is2Up
+                                  ? 'text-[10px] font-normal text-neutral-800'
+                                  : 'text-[7.9px] font-normal text-neutral-800'
+                              }
                             >
                               {line}
                             </div>
