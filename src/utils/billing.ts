@@ -522,7 +522,14 @@ export function getPrintableCustomItems(noteStr?: string, totalSpecial = 0): { l
 export interface PriorUnpaidItem {
   period: string;
   remainingAmount: number;
+  principalRemaining: number;
+  lateFeeRemaining: number;
   lateFee: number;
+  daysLate: number;
+  dailyRate: number;
+  isPaired: boolean;
+  rolloverInterestFee: number;
+  isManualLocked: boolean;
   paidAmount: number;
   totalAmount: number;
 }
@@ -550,12 +557,13 @@ export function calculatePriorUnpaidArrears(
     )
     .sort((a, b) => (a.period || '').localeCompare(b.period || ''));
 
+  const paired = isPairedRoom(room);
   const items: PriorUnpaidItem[] = [];
   let total = 0;
 
   for (const pLog of unpaidLogs) {
     const pPeriod = pLog.period as string;
-    const { bill: pBill } = calculateBillWithAutoLateFee(
+    const { bill: pBill, lateFeeInfo } = calculateBillWithAutoLateFee(
       room,
       pLog,
       pPeriod,
@@ -565,11 +573,22 @@ export function calculatePriorUnpaidArrears(
     );
     const pSummary = getLogPaymentSummary(pLog, pBill.total_amount);
     if (pSummary.remainingAmount > 0) {
+      const baseWithoutLateFee = Math.max(0, Number((pBill.total_amount - pBill.late_fee).toFixed(2)));
+      const principalRemaining = Math.max(0, Number((baseWithoutLateFee - pSummary.paidAmount).toFixed(2)));
+      const lateFeeRemaining = Math.max(0, Number((pSummary.remainingAmount - principalRemaining).toFixed(2)));
+
       total += pSummary.remainingAmount;
       items.push({
         period: pPeriod,
         remainingAmount: pSummary.remainingAmount,
+        principalRemaining,
+        lateFeeRemaining,
         lateFee: pBill.late_fee,
+        daysLate: lateFeeInfo.suggested?.daysLate || 0,
+        dailyRate: lateFeeInfo.suggested?.dailyRate || (paired ? 100 : 50),
+        isPaired: paired,
+        rolloverInterestFee: lateFeeInfo.suggested?.rolloverInterestFee || 0,
+        isManualLocked: lateFeeInfo.isManualLocked,
         paidAmount: pSummary.paidAmount,
         totalAmount: pBill.total_amount,
       });
@@ -586,6 +605,33 @@ export function formatPriorUnpaidLine(item: PriorUnpaidItem): string {
   return `• ค้างชำระรอบ ${item.period}: +${item.remainingAmount.toLocaleString('th-TH', {
     minimumFractionDigits: 2,
   })} บ.${item.lateFee > 0 ? ` (รวมค่าปรับ ${item.lateFee.toLocaleString()} บ.)` : ''}`;
+}
+
+export function formatPriorUnpaidLines(item: PriorUnpaidItem): string[] {
+  const lines: string[] = [];
+  if (item.principalRemaining > 0) {
+    lines.push(
+      `• ยอดค้างชำระรอบ ${item.period}${item.paidAmount > 0 ? ` (ชำระแล้ว ${item.paidAmount.toLocaleString()} บ.)` : ''} / Unpaid Balance (${item.period}): +${item.principalRemaining.toLocaleString('th-TH', {
+        minimumFractionDigits: 2,
+      })} บ.`
+    );
+  }
+  if (item.lateFeeRemaining > 0) {
+    if (!item.isManualLocked && item.daysLate > 0) {
+      lines.push(
+        `• ค่าปรับล่าช้ารอบ ${item.period} (เกินกำหนด ${item.daysLate} วัน × ${item.dailyRate} บ.${item.rolloverInterestFee > 0 ? ' + ดอกเบี้ย 2%' : ''}) / Late Fee: +${item.lateFeeRemaining.toLocaleString('th-TH', {
+          minimumFractionDigits: 2,
+        })} บ.`
+      );
+    } else {
+      lines.push(
+        `• ค่าปรับล่าช้ารอบ ${item.period} (ตามอัตราที่นิติฯ กำหนด) / Late Fee: +${item.lateFeeRemaining.toLocaleString('th-TH', {
+          minimumFractionDigits: 2,
+        })} บ.`
+      );
+    }
+  }
+  return lines;
 }
 
 export interface ConsolidatedBillItem {
@@ -647,8 +693,9 @@ export function formatConsolidatedBillText(
       extraLines.push(`• ยอดค้างชำระยกมา / Arrears: +${bill.outstanding_balance.toLocaleString()} บ.`);
     }
     if (priorUnpaid && priorUnpaid.items.length > 0) {
+      extraLines.push('📌 ยอดค้างชำระและค่าปรับจากรอบก่อน / Previous Arrears:');
       priorUnpaid.items.forEach((pu) => {
-        extraLines.push(formatPriorUnpaidLine(pu));
+        extraLines.push(...formatPriorUnpaidLines(pu));
       });
     }
     if (bill.special_items !== 0) {

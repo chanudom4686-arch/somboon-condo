@@ -1,5 +1,5 @@
 // LINE OA Push Notification API for Single Room or Selected Batch of Rooms
-// Version 2.29 - Handle Already-Paid Current Period With Prior Unpaid Arrears (Consistent With LINE Webhook)
+// Version 2.30 - Clear Separated Previous Arrears & Late Fee Breakdown Lines (Consistent With Printed Invoices)
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
@@ -9,7 +9,7 @@ import {
   calculateBillWithAutoLateFee,
   calculateSuggestedLateFee,
   calculatePriorUnpaidArrears,
-  formatPriorUnpaidLine,
+  formatPriorUnpaidLines,
   PriorUnpaidSummary,
   getLogPaymentSummary,
 } from '@/utils/billing';
@@ -258,8 +258,9 @@ export async function POST(req: NextRequest) {
           extraLines.push(`• ยอดค้างชำระยกมา / Arrears: +${bill.outstanding_balance.toLocaleString()} บ. (THB)`);
         }
         if (priorUnpaid && priorUnpaid.items.length > 0) {
+          extraLines.push('📌 ยอดค้างชำระและค่าปรับจากรอบก่อน / Previous Arrears:');
           priorUnpaid.items.forEach((pu) => {
-            extraLines.push(formatPriorUnpaidLine(pu));
+            extraLines.push(...formatPriorUnpaidLines(pu));
           });
         }
         if (log && !log.is_paid) {

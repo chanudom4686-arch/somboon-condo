@@ -1,7 +1,7 @@
 'use client';
 
 // Printable 4-Bills-Per-A4 Component (Invoices & Receipts)
-// Version 1.10 - Prior Unpaid Arrears Carry-Forward on Invoices, Filter for Prior Arrears & Clean Note Separation
+// Version 1.11 - Structured Two-Section Invoice Layout (Current Period + Previous Arrears & Late Fees Breakdown)
 
 import React, { useState, useMemo } from 'react';
 import { BillCalculationResult, CondoConfig, Room, MeterLog } from '@/types/condo';
@@ -311,11 +311,15 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                 const isPartialInvoice = !isReceipt && paySummary.status === 'partial';
                 const priorUnpaid = !isReceipt ? priorUnpaidMap[bill.room_no] : undefined;
                 const priorUnpaidTotal = priorUnpaid?.total || 0;
+                const hasPriorSection = !isReceipt && (bill.outstanding_balance > 0 || (!!priorUnpaid && priorUnpaid.items.length > 0));
+                const currentPeriodSubtotal = isPartialInvoice ? paySummary.remainingAmount : bill.total_amount;
                 const effectiveTotalForBox = isReceipt
                   ? bill.total_amount
                   : isPartialInvoice
                   ? Number((paySummary.remainingAmount + priorUnpaidTotal).toFixed(2))
                   : Number((bill.total_amount + priorUnpaidTotal).toFixed(2));
+                const fmtAmt = (n: number) =>
+                  n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
                 const docNo = isReceipt ? generateReceiptNo(bill.invoice_no, 1) : bill.invoice_no;
                 const customLineItems = getPrintableCustomItems(bill.special_items_note, bill.special_items);
                 const paidMethodLabel =
@@ -392,78 +396,130 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                       </div>
 
                       {/* Calculation Breakdown Table (Pure Black & White) */}
-                      <table className="w-full text-[11px] mb-1.5 text-black">
+                      <table className={`w-full mb-1.5 text-black ${hasPriorSection ? 'text-[10.5px]' : 'text-[11px]'}`}>
                         <tbody>
+                          {!isReceipt && (
+                            <tr className="bg-neutral-100 border-y border-black">
+                              <td colSpan={2} className="py-0.5 px-1 font-bold text-[10px]">
+                                รายการรอบปัจจุบัน ({bill.period}) / Current Period
+                              </td>
+                            </tr>
+                          )}
                           <tr className="border-b border-neutral-300">
                             <td className="py-0.5">
-                              1. ค่าน้ำประปา / Water Supply ({bill.units_used} Units × {bill.water_rate} ฿)
+                              1. ค่าน้ำประปา / Water Supply ({bill.units_used} หน่วย × {bill.water_rate} ฿)
                             </td>
-                            <td className="text-right font-mono font-medium">{bill.water_amount.toFixed(2)}</td>
+                            <td className="text-right font-mono font-medium whitespace-nowrap">
+                              {fmtAmt(bill.water_amount)}
+                            </td>
                           </tr>
                           <tr className="border-b border-neutral-300">
                             <td className="py-0.5">
-                              2. ค่าบำบัดน้ำเสีย / Wastewater ({bill.units_used} Units × {bill.wastewater_rate} ฿)
+                              2. ค่าบำบัดน้ำเสีย / Wastewater ({bill.units_used} หน่วย × {bill.wastewater_rate} ฿)
                             </td>
-                            <td className="text-right font-mono font-medium">
-                              {bill.wastewater_amount.toFixed(2)}
+                            <td className="text-right font-mono font-medium whitespace-nowrap">
+                              {fmtAmt(bill.wastewater_amount)}
                             </td>
                           </tr>
                           <tr className="border-b border-neutral-300">
                             <td className="py-0.5">3. ค่าส่วนกลาง / Common Area Fee</td>
-                            <td className="text-right font-mono font-medium">{bill.common_fee.toFixed(2)}</td>
+                            <td className="text-right font-mono font-medium whitespace-nowrap">
+                              {fmtAmt(bill.common_fee)}
+                            </td>
                           </tr>
                           {customLineItems.map((cItem, cIdx) => (
                             <tr key={cIdx} className="border-b border-neutral-300 font-semibold">
                               <td className="py-0.5">
                                 {cIdx + 4}. {cItem.label}
                               </td>
-                              <td className="text-right font-mono">
-                                {cItem.amount > 0 ? `+${cItem.amount.toFixed(2)}` : cItem.amount.toFixed(2)}
+                              <td className="text-right font-mono whitespace-nowrap">
+                                {cItem.amount > 0 ? `+${fmtAmt(cItem.amount)}` : fmtAmt(cItem.amount)}
                               </td>
                             </tr>
                           ))}
                           {(bill.late_fee || 0) > 0 && (
                             <tr className="border-b border-neutral-300 font-semibold">
                               <td className="py-0.5">เบี้ยปรับชำระล่าช้า / Late Payment Fee</td>
-                              <td className="text-right font-mono">+{bill.late_fee.toFixed(2)}</td>
+                              <td className="text-right font-mono whitespace-nowrap">+{fmtAmt(bill.late_fee)}</td>
                             </tr>
                           )}
                           {bill.contribution_deducted > 0 && (
                             <tr className="border-b border-neutral-300 font-semibold">
                               <td className="py-0.5">★ หักเครดิตสมทบทุน / Fund Credit</td>
-                              <td className="text-right font-mono">-{bill.contribution_deducted.toFixed(2)}</td>
+                              <td className="text-right font-mono whitespace-nowrap">-{fmtAmt(bill.contribution_deducted)}</td>
                             </tr>
                           )}
                           {bill.prepaid_deducted > 0 && (
                             <tr className="border-b border-neutral-300 font-semibold">
                               <td className="py-0.5">★ หักเงินฝากล่วงหน้า / Prepaid Deposit</td>
-                              <td className="text-right font-mono">-{bill.prepaid_deducted.toFixed(2)}</td>
+                              <td className="text-right font-mono whitespace-nowrap">-{fmtAmt(bill.prepaid_deducted)}</td>
                             </tr>
-                          )}
-                          {bill.outstanding_balance > 0 && (
-                            <tr className="border-b border-neutral-300 font-bold">
-                              <td className="py-0.5">ค้างชำระยกมา / Outstanding Balance</td>
-                              <td className="text-right font-mono">+{bill.outstanding_balance.toFixed(2)}</td>
-                            </tr>
-                          )}
-                          {!isReceipt && priorUnpaid && priorUnpaid.items.length > 0 && (
-                            <>
-                              {priorUnpaid.items.map((pu) => (
-                                <tr key={pu.period} className="border-b border-neutral-300 font-bold">
-                                  <td className="py-0.5">
-                                    ค้างชำระรอบ {pu.period}
-                                    {pu.lateFee > 0 ? ` (รวมปรับ ${pu.lateFee.toLocaleString()} บ.)` : ''} / Arrears {pu.period}
-                                  </td>
-                                  <td className="text-right font-mono">+{pu.remainingAmount.toFixed(2)}</td>
-                                </tr>
-                              ))}
-                            </>
                           )}
                           {isPartialInvoice && (
                             <tr className="border-b border-neutral-300 font-semibold">
                               <td className="py-0.5">ชำระแล้วบางส่วน / Partial Paid</td>
-                              <td className="text-right font-mono">-{paySummary.paidAmount.toFixed(2)}</td>
+                              <td className="text-right font-mono whitespace-nowrap">-{fmtAmt(paySummary.paidAmount)}</td>
                             </tr>
+                          )}
+                          {hasPriorSection && (
+                            <>
+                              <tr className="border-b border-black font-bold">
+                                <td className="py-0.5 pl-2">
+                                  รวมค่าใช้จ่ายรอบปัจจุบัน / Current Period Subtotal
+                                </td>
+                                <td className="text-right font-mono whitespace-nowrap">
+                                  {fmtAmt(currentPeriodSubtotal)}
+                                </td>
+                              </tr>
+                              <tr className="bg-neutral-100 border-b border-black">
+                                <td colSpan={2} className="pt-1 pb-0.5 px-1 font-bold text-[10px]">
+                                  ยอดค้างชำระและค่าปรับจากรอบก่อน / Previous Arrears & Late Fees
+                                </td>
+                              </tr>
+                              {bill.outstanding_balance > 0 && (
+                                <tr className="border-b border-neutral-300 font-semibold">
+                                  <td className="py-0.5">• ยอดค้างชำระยกมา / Outstanding Balance</td>
+                                  <td className="text-right font-mono whitespace-nowrap">
+                                    +{fmtAmt(bill.outstanding_balance)}
+                                  </td>
+                                </tr>
+                              )}
+                              {priorUnpaid?.items.map((pu) => (
+                                <React.Fragment key={pu.period}>
+                                  {pu.principalRemaining > 0 && (
+                                    <tr className="border-b border-neutral-300 font-semibold">
+                                      <td className="py-0.5">
+                                        • ยอดค้างชำระรอบ {pu.period}
+                                        {pu.paidAmount > 0 ? ` (ชำระแล้ว ${pu.paidAmount.toLocaleString()} บ.)` : ''} / Unpaid Balance ({pu.period})
+                                      </td>
+                                      <td className="text-right font-mono whitespace-nowrap">
+                                        +{fmtAmt(pu.principalRemaining)}
+                                      </td>
+                                    </tr>
+                                  )}
+                                  {pu.lateFeeRemaining > 0 && (
+                                    <tr className="border-b border-neutral-300 font-semibold">
+                                      <td className="py-0.5 leading-tight">
+                                        <div>
+                                          • ค่าปรับล่าช้ารอบ {pu.period}{' '}
+                                          {!pu.isManualLocked && pu.daysLate > 0
+                                            ? `(เกินกำหนด ${pu.daysLate} วัน × ${pu.dailyRate} บ.${pu.rolloverInterestFee > 0 ? ' + ดอกเบี้ย 2%' : ''})`
+                                            : '(ตามอัตราที่นิติฯ กำหนด)'}
+                                        </div>
+                                        <div className="text-[9.5px] font-normal text-neutral-800 pl-2">
+                                          {!pu.isManualLocked && pu.daysLate > 0
+                                            ? `Late Fee ${pu.period} (${pu.daysLate} days × ${pu.dailyRate} ฿/day${pu.rolloverInterestFee > 0 ? ' + 2% interest' : ''})`
+                                            : `Late Fee ${pu.period}`}
+                                        </div>
+                                      </td>
+                                      <td className="text-right font-mono align-top pt-0.5 whitespace-nowrap">
+                                        +{fmtAmt(pu.lateFeeRemaining)}
+                                      </td>
+                                    </tr>
+                                  )}
+                                </React.Fragment>
+                              ))}
+                            </>
                           )}
                         </tbody>
                       </table>
@@ -478,7 +534,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                               ? 'ยอดรับชำระสุทธิ'
                               : isPartialInvoice
                               ? 'ยอดคงเหลือที่ต้องชำระ'
-                              : 'ยอดรวมที่ต้องชำระ'}
+                              : 'ยอดรวมที่ต้องชำระทั้งสิ้น'}
                           </div>
                           <div className="text-[9px] font-semibold text-neutral-700">
                             {isReceipt

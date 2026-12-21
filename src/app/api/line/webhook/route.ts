@@ -11,7 +11,7 @@ import {
   formatRoomNo,
   calculateBillWithAutoLateFee,
   calculatePriorUnpaidArrears,
-  formatPriorUnpaidLine,
+  formatPriorUnpaidLines,
   resolveRoomNo,
   getLogPaymentSummary,
 } from '@/utils/billing';
@@ -1080,7 +1080,13 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                 config,
                 nowDate
               );
-              const prevUnpaidLines = priorUnpaid.items.map(formatPriorUnpaidLine);
+              const prevUnpaidLines =
+                priorUnpaid.items.length > 0
+                  ? [
+                      '📌 ยอดค้างชำระและค่าปรับจากรอบก่อน / Previous Arrears:',
+                      ...priorUnpaid.items.flatMap(formatPriorUnpaidLines),
+                    ]
+                  : [];
               const prevUnpaidTotal = priorUnpaid.total;
 
               prevMeter = bill.prev_meter;
