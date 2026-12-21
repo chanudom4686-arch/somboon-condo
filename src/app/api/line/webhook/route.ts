@@ -7,7 +7,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import { cookies } from 'next/headers';
 import crypto from 'crypto';
-import { formatRoomNo, calculateBillWithAutoLateFee, resolveRoomNo, getLogPaymentSummary } from '@/utils/billing';
+import {
+  formatRoomNo,
+  calculateBillWithAutoLateFee,
+  calculatePriorUnpaidArrears,
+  formatPriorUnpaidLine,
+  resolveRoomNo,
+  getLogPaymentSummary,
+} from '@/utils/billing';
 import {
   parseConfigToBubbles,
   buildLineMessagesFromBubbles,
@@ -1065,29 +1072,16 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                 nowDate
               );
 
-              // Calculate unpaid arrears from previous periods in meter_logs
-              const prevUnpaidLines: string[] = [];
-              let prevUnpaidTotal = 0;
-              for (const pLog of prevUnpaidLogs || []) {
-                const { bill: pBill } = calculateBillWithAutoLateFee(
-                  targetRoom,
-                  pLog,
-                  pLog.period,
-                  config,
-                  nowDate,
-                  { includeRoomOutstanding: false }
-                );
-                const pSummary = getLogPaymentSummary(pLog, pBill.total_amount);
-                if (pSummary.remainingAmount > 0) {
-                  prevUnpaidTotal += pSummary.remainingAmount;
-                  prevUnpaidLines.push(
-                    `• ค้างชำระรอบ ${pLog.period}: +${pSummary.remainingAmount.toLocaleString('th-TH', {
-                      minimumFractionDigits: 2,
-                    })} บ.${pBill.late_fee > 0 ? ` (รวมค่าปรับ ${pBill.late_fee.toLocaleString()} บ.)` : ''}`
-                  );
-                }
-              }
-              prevUnpaidTotal = Number(prevUnpaidTotal.toFixed(2));
+              // Calculate unpaid arrears from previous periods using shared engine
+              const priorUnpaid = calculatePriorUnpaidArrears(
+                targetRoom,
+                prevUnpaidLogs || [],
+                currentPeriod,
+                config,
+                nowDate
+              );
+              const prevUnpaidLines = priorUnpaid.items.map(formatPriorUnpaidLine);
+              const prevUnpaidTotal = priorUnpaid.total;
 
               prevMeter = bill.prev_meter;
               currMeter = bill.curr_meter;

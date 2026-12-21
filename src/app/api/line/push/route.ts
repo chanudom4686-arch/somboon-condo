@@ -1,5 +1,5 @@
 // LINE OA Push Notification API for Single Room or Selected Batch of Rooms
-// Version 2.27 - Full Studio Templates (Single/Multi-Room Bills & Receipt Caption), Direct User Push, and Contribution Deduction Fix
+// Version 2.29 - Handle Already-Paid Current Period With Prior Unpaid Arrears (Consistent With LINE Webhook)
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
@@ -8,6 +8,9 @@ import {
   formatRoomNo,
   calculateBillWithAutoLateFee,
   calculateSuggestedLateFee,
+  calculatePriorUnpaidArrears,
+  formatPriorUnpaidLine,
+  PriorUnpaidSummary,
   getLogPaymentSummary,
 } from '@/utils/billing';
 import { BillCalculationResult } from '@/types/condo';
@@ -169,6 +172,21 @@ export async function POST(req: NextRequest) {
       .eq('period', activePeriod)
       .in('room_no', roomNos);
 
+    const { data: prevUnpaidLogsData } = await supabase
+      .from('meter_logs')
+      .select('*')
+      .in('room_no', roomNos)
+      .lt('period', activePeriod)
+      .eq('is_paid', false)
+      .order('period', { ascending: true });
+
+    const prevLogsByRoom: Record<string, any[]> = {};
+    (prevUnpaidLogsData || []).forEach((pl) => {
+      if (!pl.room_no) return;
+      if (!prevLogsByRoom[pl.room_no]) prevLogsByRoom[pl.room_no] = [];
+      prevLogsByRoom[pl.room_no].push(pl);
+    });
+
     const logMap: Record<string, any> = {};
     (logsData || []).forEach((l) => {
       logMap[l.room_no] = l;
@@ -210,7 +228,11 @@ export async function POST(req: NextRequest) {
       const bankAccountNo = config.BANK_ACCOUNT_NO || '-';
       const bankAccountName = config.BANK_ACCOUNT_NAME || condoName;
 
-      const buildExtraLines = (bill: BillCalculationResult, log?: any) => {
+      const buildExtraLines = (
+        bill: BillCalculationResult,
+        log?: any,
+        priorUnpaid?: PriorUnpaidSummary
+      ) => {
         const extraLines: string[] = [];
         if (bill.special_items_note && bill.special_items_note.includes('|')) {
           bill.special_items_note.split('|').forEach((part) => {
@@ -235,6 +257,11 @@ export async function POST(req: NextRequest) {
         if (bill.outstanding_balance > 0) {
           extraLines.push(`• ยอดค้างชำระยกมา / Arrears: +${bill.outstanding_balance.toLocaleString()} บ. (THB)`);
         }
+        if (priorUnpaid && priorUnpaid.items.length > 0) {
+          priorUnpaid.items.forEach((pu) => {
+            extraLines.push(formatPriorUnpaidLine(pu));
+          });
+        }
         if (log && !log.is_paid) {
           const paySummary = getLogPaymentSummary(log, bill.total_amount);
           if (paySummary.status === 'partial') {
@@ -244,7 +271,7 @@ export async function POST(req: NextRequest) {
               })} บ. (THB)`
             );
             extraLines.push(
-              `• คงเหลือค้างชำระ / Remaining Due: ${paySummary.remainingAmount.toLocaleString('th-TH', {
+              `• คงเหลือค้างชำระ (รอบปัจจุบัน) / Current Remaining: ${paySummary.remainingAmount.toLocaleString('th-TH', {
                 minimumFractionDigits: 2,
               })} บ. (THB)`
             );
@@ -264,13 +291,26 @@ export async function POST(req: NextRequest) {
         for (const room of ownerRooms) {
           const log = logMap[room.room_no];
           const { bill } = calculateBillWithAutoLateFee(room, log, activePeriod, config, nowDate);
+          const priorUnpaid = calculatePriorUnpaidArrears(
+            room,
+            prevLogsByRoom[room.room_no] || [],
+            activePeriod,
+            config,
+            nowDate
+          );
           const paySummary = getLogPaymentSummary(log, bill.total_amount);
-          const effectiveRoomDue = paySummary.status === 'partial' ? paySummary.remainingAmount : bill.total_amount;
+          const currentRoomDue =
+            paySummary.status === 'paid' && priorUnpaid.total > 0
+              ? 0
+              : paySummary.status === 'partial'
+              ? paySummary.remainingAmount
+              : bill.total_amount;
+          const effectiveRoomDue = Number((currentRoomDue + priorUnpaid.total).toFixed(2));
 
           consolidatedTotal += effectiveRoomDue;
           if (!commonDueDate) commonDueDate = bill.due_date;
 
-          const extraLines = buildExtraLines(bill, log);
+          const extraLines = buildExtraLines(bill, log, priorUnpaid);
           roomBlocks.push(
             `🏠 ห้อง / Room: ${bill.formatted_room}\n` +
             `• ค่าน้ำประปา / Water: ${bill.water_amount.toLocaleString()} บ. (${bill.units_used} Units [${bill.prev_meter}➔${bill.curr_meter}])\n` +
@@ -303,8 +343,21 @@ export async function POST(req: NextRequest) {
         const room = ownerRooms[0];
         const log = logMap[room.room_no];
         const { bill } = calculateBillWithAutoLateFee(room, log, activePeriod, config, nowDate);
+        const priorUnpaid = calculatePriorUnpaidArrears(
+          room,
+          prevLogsByRoom[room.room_no] || [],
+          activePeriod,
+          config,
+          nowDate
+        );
         const paySummary = getLogPaymentSummary(log, bill.total_amount);
-        const effectiveRoomDue = paySummary.status === 'partial' ? paySummary.remainingAmount : bill.total_amount;
+        const currentRoomDue =
+          paySummary.status === 'paid' && priorUnpaid.total > 0
+            ? 0
+            : paySummary.status === 'partial'
+            ? paySummary.remainingAmount
+            : bill.total_amount;
+        const effectiveRoomDue = Number((currentRoomDue + priorUnpaid.total).toFixed(2));
 
         const ownerName = room.owner_name || room.tenant_name || 'ท่านเจ้าของร่วม / Resident';
 
@@ -337,7 +390,7 @@ export async function POST(req: NextRequest) {
             lineMessages = [{ type: 'text', text: customText }];
           }
         } else {
-          const extraLines = buildExtraLines(bill, log);
+          const extraLines = buildExtraLines(bill, log, priorUnpaid);
           const singleBubbles = parseConfigToBubbles(
             config.LINE_BILL_SINGLE_PUSH,
             DEFAULT_LINE_TEMPLATES.LINE_BILL_SINGLE_PUSH.defaultBubbles

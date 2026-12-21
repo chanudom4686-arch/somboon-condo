@@ -1,16 +1,17 @@
 'use client';
 
 // Printable 4-Bills-Per-A4 Component (Invoices & Receipts)
-// Version 1.9 - 100% Monochrome Black & White Print Design, Clean A4 Page Isolation & Pagination
+// Version 1.10 - Prior Unpaid Arrears Carry-Forward on Invoices, Filter for Prior Arrears & Clean Note Separation
 
 import React, { useState, useMemo } from 'react';
 import { BillCalculationResult, CondoConfig, Room, MeterLog } from '@/types/condo';
-import { generateReceiptNo, getLogPaymentSummary } from '@/utils/billing';
+import { generateReceiptNo, getLogPaymentSummary, PriorUnpaidSummary } from '@/utils/billing';
 
 interface PrintBillsProps {
   bills: BillCalculationResult[];
   rooms?: Room[];
   logMap?: Record<string, MeterLog>;
+  priorUnpaidMap?: Record<string, PriorUnpaidSummary>;
   config: Partial<CondoConfig>;
   qrMap: Record<string, string>;
   docType?: 'invoice' | 'receipt';
@@ -54,6 +55,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
   bills,
   rooms = [],
   logMap = {},
+  priorUnpaidMap = {},
   config,
   qrMap,
   docType: initialDocType = 'invoice',
@@ -67,7 +69,13 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
   const [onlySelected, setOnlySelected] = useState<boolean>(preselectedRoomNos.length > 0);
   const [onlyUnpaid, setOnlyUnpaid] = useState<boolean>(false);
   const [onlyNoLine, setOnlyNoLine] = useState<boolean>(false);
+  const [onlyWithPriorArrears, setOnlyWithPriorArrears] = useState<boolean>(false);
   const [roomSearch, setRoomSearch] = useState<string>('');
+
+  const priorArrearsRoomCount = useMemo(
+    () => bills.filter((b) => (priorUnpaidMap[b.room_no]?.total || 0) > 0).length,
+    [bills, priorUnpaidMap]
+  );
 
   const roomMap = useMemo(() => {
     const map: Record<string, Room> = {};
@@ -91,6 +99,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
       if (docType === 'invoice') {
         if (onlyUnpaid && logMap[b.room_no]?.is_paid) return false;
         if (onlyNoLine && r?.line_user_id) return false;
+        if (onlyWithPriorArrears && (priorUnpaidMap[b.room_no]?.total || 0) <= 0) return false;
       }
 
       if (docType === 'receipt' && preselectedRoomNos.length === 0) {
@@ -105,7 +114,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
       }
       return true;
     });
-  }, [bills, roomMap, logMap, docType, excludeProblemRooms, onlySelected, onlyUnpaid, onlyNoLine, preselectedRoomNos, roomSearch]);
+  }, [bills, roomMap, logMap, priorUnpaidMap, docType, excludeProblemRooms, onlySelected, onlyUnpaid, onlyNoLine, onlyWithPriorArrears, preselectedRoomNos, roomSearch]);
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm overflow-y-auto print:static print:inset-auto print:z-auto print:bg-white print:overflow-visible print:backdrop-blur-none">
@@ -169,6 +178,19 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                   className="rounded text-rose-700"
                 />
                 <span>📵 เฉพาะไม่มี LINE</span>
+              </label>
+              <label className="flex items-center gap-1.5 bg-red-50 border border-red-300 text-red-900 px-3 py-1.5 rounded-lg cursor-pointer font-bold">
+                <input
+                  type="checkbox"
+                  checked={onlyWithPriorArrears}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setOnlyWithPriorArrears(checked);
+                    if (checked) setExcludeProblemRooms(false);
+                  }}
+                  className="rounded text-red-700"
+                />
+                <span>🔴 เฉพาะมีค้างรอบก่อน ({priorArrearsRoomCount})</span>
               </label>
             </>
           )}
@@ -287,7 +309,13 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                 const isReceipt = docType === 'receipt';
                 const paySummary = getLogPaymentSummary(log, bill.total_amount);
                 const isPartialInvoice = !isReceipt && paySummary.status === 'partial';
-                const effectiveTotalForBox = isPartialInvoice ? paySummary.remainingAmount : bill.total_amount;
+                const priorUnpaid = !isReceipt ? priorUnpaidMap[bill.room_no] : undefined;
+                const priorUnpaidTotal = priorUnpaid?.total || 0;
+                const effectiveTotalForBox = isReceipt
+                  ? bill.total_amount
+                  : isPartialInvoice
+                  ? Number((paySummary.remainingAmount + priorUnpaidTotal).toFixed(2))
+                  : Number((bill.total_amount + priorUnpaidTotal).toFixed(2));
                 const docNo = isReceipt ? generateReceiptNo(bill.invoice_no, 1) : bill.invoice_no;
                 const customLineItems = getPrintableCustomItems(bill.special_items_note, bill.special_items);
                 const paidMethodLabel =
@@ -417,6 +445,19 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                               <td className="py-0.5">ค้างชำระยกมา / Outstanding Balance</td>
                               <td className="text-right font-mono">+{bill.outstanding_balance.toFixed(2)}</td>
                             </tr>
+                          )}
+                          {!isReceipt && priorUnpaid && priorUnpaid.items.length > 0 && (
+                            <>
+                              {priorUnpaid.items.map((pu) => (
+                                <tr key={pu.period} className="border-b border-neutral-300 font-bold">
+                                  <td className="py-0.5">
+                                    ค้างชำระรอบ {pu.period}
+                                    {pu.lateFee > 0 ? ` (รวมปรับ ${pu.lateFee.toLocaleString()} บ.)` : ''} / Arrears {pu.period}
+                                  </td>
+                                  <td className="text-right font-mono">+{pu.remainingAmount.toFixed(2)}</td>
+                                </tr>
+                              ))}
+                            </>
                           )}
                           {isPartialInvoice && (
                             <tr className="border-b border-neutral-300 font-semibold">

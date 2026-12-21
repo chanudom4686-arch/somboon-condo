@@ -234,7 +234,7 @@ export function calculateBillWithAutoLateFee(
   const prevM = log ? Number(log.prev_meter) : Number(room.latest_meter) || 0;
   const currM = log ? Number(log.curr_meter) : prevM;
   const specialItems = log ? Number(log.special_items) || 0 : 0;
-  const specialNote = log?.special_items_note || log?.note || '';
+  const specialNote = log?.special_items_note || '';
   const contribDeduct =
     log && log.contribution_deducted !== undefined && log.contribution_deducted !== null
       ? Number(log.contribution_deducted)
@@ -519,9 +519,79 @@ export function getPrintableCustomItems(noteStr?: string, totalSpecial = 0): { l
   ];
 }
 
+export interface PriorUnpaidItem {
+  period: string;
+  remainingAmount: number;
+  lateFee: number;
+  paidAmount: number;
+  totalAmount: number;
+}
+
+export interface PriorUnpaidSummary {
+  items: PriorUnpaidItem[];
+  total: number;
+}
+
+export function calculatePriorUnpaidArrears(
+  room: Room,
+  allRoomLogs: Partial<MeterLog>[],
+  currentPeriod: string,
+  config: Partial<CondoConfig>,
+  nowDate?: Date | null
+): PriorUnpaidSummary {
+  const unpaidLogs = allRoomLogs
+    .filter(
+      (pLog) =>
+        pLog &&
+        pLog.room_no === room.room_no &&
+        !!pLog.period &&
+        pLog.period < currentPeriod &&
+        !pLog.is_paid
+    )
+    .sort((a, b) => (a.period || '').localeCompare(b.period || ''));
+
+  const items: PriorUnpaidItem[] = [];
+  let total = 0;
+
+  for (const pLog of unpaidLogs) {
+    const pPeriod = pLog.period as string;
+    const { bill: pBill } = calculateBillWithAutoLateFee(
+      room,
+      pLog,
+      pPeriod,
+      config,
+      nowDate,
+      { includeRoomOutstanding: false }
+    );
+    const pSummary = getLogPaymentSummary(pLog, pBill.total_amount);
+    if (pSummary.remainingAmount > 0) {
+      total += pSummary.remainingAmount;
+      items.push({
+        period: pPeriod,
+        remainingAmount: pSummary.remainingAmount,
+        lateFee: pBill.late_fee,
+        paidAmount: pSummary.paidAmount,
+        totalAmount: pBill.total_amount,
+      });
+    }
+  }
+
+  return {
+    items,
+    total: Number(total.toFixed(2)),
+  };
+}
+
+export function formatPriorUnpaidLine(item: PriorUnpaidItem): string {
+  return `• ค้างชำระรอบ ${item.period}: +${item.remainingAmount.toLocaleString('th-TH', {
+    minimumFractionDigits: 2,
+  })} บ.${item.lateFee > 0 ? ` (รวมค่าปรับ ${item.lateFee.toLocaleString()} บ.)` : ''}`;
+}
+
 export interface ConsolidatedBillItem {
   room: Room;
   bill: BillCalculationResult;
+  priorUnpaid?: PriorUnpaidSummary;
 }
 
 export function formatConsolidatedBillText(
@@ -554,14 +624,16 @@ export function formatConsolidatedBillText(
 
   const roomBlocks: string[] = [];
 
-  for (const { room, bill } of items) {
-    consolidatedTotal += bill.total_amount;
+  for (const { room, bill, priorUnpaid } of items) {
+    const priorUnpaidTotal = priorUnpaid?.total || 0;
+    const roomGrandTotal = Number((bill.total_amount + priorUnpaidTotal).toFixed(2));
+    consolidatedTotal += roomGrandTotal;
     totalWaterAmount += bill.water_amount;
     totalUnitsUsed += bill.units_used;
     totalWastewaterAmount += bill.wastewater_amount;
     totalCommonFee += bill.common_fee;
     totalLateFee += bill.late_fee;
-    totalOutstanding += bill.outstanding_balance;
+    totalOutstanding += bill.outstanding_balance + priorUnpaidTotal;
     totalDeductions += (bill.contribution_deducted + bill.prepaid_deducted);
     if (!commonDueDate && bill.due_date) {
       commonDueDate = bill.due_date;
@@ -573,6 +645,11 @@ export function formatConsolidatedBillText(
     }
     if (bill.outstanding_balance > 0) {
       extraLines.push(`• ยอดค้างชำระยกมา / Arrears: +${bill.outstanding_balance.toLocaleString()} บ.`);
+    }
+    if (priorUnpaid && priorUnpaid.items.length > 0) {
+      priorUnpaid.items.forEach((pu) => {
+        extraLines.push(formatPriorUnpaidLine(pu));
+      });
     }
     if (bill.special_items !== 0) {
       extraLines.push(
@@ -592,7 +669,7 @@ export function formatConsolidatedBillText(
       `• ค่าบำบัดน้ำเสีย / Wastewater: ${bill.wastewater_amount.toLocaleString()} บ.\n` +
       `• ค่าส่วนกลาง / Common Fee: ${bill.common_fee.toLocaleString()} บ.` +
       (extraLines.length > 0 ? '\n' + extraLines.join('\n') : '') +
-      `\n➔ รวมห้องนี้ / Subtotal: ${bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ. (THB)`
+      `\n➔ รวมห้องนี้ / Subtotal: ${roomGrandTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ. (THB)`
     );
   }
 

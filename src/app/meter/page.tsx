@@ -1,7 +1,7 @@
 'use client';
 
 // Staff Meter Reading App (Dedicated Route: /meter)
-// Version 1.9 - Supports Paired Rooms (674/64-65, 144-145, 164-165, 186-187) & Search-Only Filter (Room range pills removed)
+// Version 1.10 - Note badges & filter, remove dangerous '2026-11' fallback period, and sync header version
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
@@ -15,37 +15,54 @@ export default function StaffMeterReadingPage() {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [meterLogs, setMeterLogs] = useState<MeterLog[]>([]);
   const [config, setConfig] = useState<Partial<CondoConfig>>({});
-  const [period, setPeriod] = useState<string>('2026-11');
+  const [period, setPeriod] = useState<string>('');
   const [condoName, setCondoName] = useState<string>('สมบูรณ์คอนโดทาวน์ (674)');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Search & Status Filter (Room Range Buttons Removed)
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterStatus, setFilterStatus] = useState<'all' | 'unread' | 'read'>('all');
+  const [filterStatus, setFilterStatus] = useState<'all' | 'unread' | 'read' | 'has_note'>('all');
 
   const [readingRoom, setReadingRoom] = useState<Room | null>(null);
 
   const fetchData = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
-      const { data: configData } = await supabase.from('condo_config').select('key, value');
-      let currentPeriod = '2026-11';
+      const { data: configData, error: configErr } = await supabase
+        .from('condo_config')
+        .select('key, value');
+
+      if (configErr) {
+        throw new Error(configErr.message);
+      }
+
+      let currentPeriod = '';
       const configMap: Record<string, string> = {};
       if (configData) {
         configData.forEach((c) => {
           configMap[c.key] = c.value;
-          if (c.key === 'CURRENT_BILLING_PERIOD') currentPeriod = c.value;
-          if (c.key === 'CONDO_NAME') setCondoName(c.value);
+          if (c.key === 'CURRENT_BILLING_PERIOD') currentPeriod = (c.value || '').trim();
+          if (c.key === 'CONDO_NAME' && c.value) setCondoName(c.value);
         });
       }
+
+      if (!currentPeriod) {
+        setPeriod('');
+        setLoadError('ไม่สามารถโหลดรอบบิลปัจจุบันจากระบบได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วกดลองใหม่');
+        return;
+      }
+
       setConfig(configMap);
       setPeriod(currentPeriod);
 
-      const { data: roomsData } = await supabase
+      const { data: roomsData, error: roomsErr } = await supabase
         .from('rooms')
         .select('*')
         .neq('status', 'รวมห้องคู่')
         .order('room_no', { ascending: true });
+      if (roomsErr) throw new Error(roomsErr.message);
       if (roomsData) {
         setRooms(
           (roomsData as Room[]).filter(
@@ -54,13 +71,15 @@ export default function StaffMeterReadingPage() {
         );
       }
 
-      const { data: logsData } = await supabase
+      const { data: logsData, error: logsErr } = await supabase
         .from('meter_logs')
         .select('*')
         .eq('period', currentPeriod);
+      if (logsErr) throw new Error(logsErr.message);
       if (logsData) setMeterLogs(logsData as MeterLog[]);
     } catch (err) {
       console.error('Fetch error:', err);
+      setLoadError('ไม่สามารถโหลดรอบบิลปัจจุบันจากระบบได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วกดลองใหม่');
     } finally {
       setLoading(false);
     }
@@ -82,6 +101,10 @@ export default function StaffMeterReadingPage() {
     () => rooms.filter((r) => !!logMap[r.room_no]).length,
     [rooms, logMap]
   );
+  const noteCount = useMemo(
+    () => rooms.filter((r) => !!logMap[r.room_no]?.note?.trim()).length,
+    [rooms, logMap]
+  );
   const totalCount = rooms.length || 191;
   const readPercentage = Math.round((readCount / totalCount) * 100);
 
@@ -94,9 +117,11 @@ export default function StaffMeterReadingPage() {
         formatted.includes(searchQuery);
 
       const isRead = !!logMap[r.room_no];
+      const hasNote = !!logMap[r.room_no]?.note?.trim();
       let matchesStatus = true;
       if (filterStatus === 'unread') matchesStatus = !isRead;
       if (filterStatus === 'read') matchesStatus = isRead;
+      if (filterStatus === 'has_note') matchesStatus = hasNote;
 
       return matchesSearch && matchesStatus;
     });
@@ -122,13 +147,13 @@ export default function StaffMeterReadingPage() {
             <span className="text-2xl">📱</span>
             <div>
               <h1 className="font-bold text-base leading-tight text-white">{condoName}</h1>
-              <p className="text-xs text-sky-400 font-medium">แอปจดมิเตอร์น้ำ (พนักงาน) • v1.8</p>
+              <p className="text-xs text-sky-400 font-medium">แอปจดมิเตอร์น้ำ (พนักงาน) • v1.10</p>
             </div>
           </div>
           <div className="text-right">
             <span className="text-[10px] text-slate-400 block">รอบบิล</span>
             <span className="text-xs font-bold text-sky-400 font-mono bg-slate-800 px-2 py-0.5 rounded border border-slate-700">
-              {period}
+              {period || 'รอโหลด'}
             </span>
           </div>
         </div>
@@ -140,6 +165,21 @@ export default function StaffMeterReadingPage() {
           <div className="flex flex-col items-center justify-center py-20 text-slate-400">
             <div className="w-9 h-9 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-3" />
             <p className="text-sm">กำลังโหลดข้อมูลห้อง...</p>
+          </div>
+        ) : loadError || !period ? (
+          <div className="bg-rose-50 border border-rose-300 text-rose-900 p-6 rounded-2xl shadow-sm text-center space-y-3 mt-6">
+            <div className="text-3xl">⚠️</div>
+            <h2 className="font-bold text-base">ไม่สามารถเปิดหน้าจดมิเตอร์ได้ชั่วคราว</h2>
+            <p className="text-xs text-rose-800">
+              {loadError || 'ไม่พบรอบบิลปัจจุบันจากฐานข้อมูล ระบบระงับการบันทึกไว้ชั่วคราวเพื่อป้องกันการบันทึกผิดรอบบิล'}
+            </p>
+            <button
+              type="button"
+              onClick={fetchData}
+              className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow cursor-pointer"
+            >
+              🔄 ลองโหลดใหม่
+            </button>
           </div>
         ) : (
           <>
@@ -194,7 +234,7 @@ export default function StaffMeterReadingPage() {
                 )}
               </div>
 
-              <div className="grid grid-cols-3 gap-1.5 pt-1">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
                 <button
                   type="button"
                   onClick={() => setFilterStatus('all')}
@@ -227,6 +267,19 @@ export default function StaffMeterReadingPage() {
                   }`}
                 >
                   ✅ จดแล้ว ({readCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterStatus('has_note')}
+                  className={`py-2 text-center rounded-xl font-bold transition ${
+                    filterStatus === 'has_note'
+                      ? 'bg-violet-600 text-white shadow-sm'
+                      : noteCount > 0
+                      ? 'bg-amber-50 text-amber-900 border border-amber-300'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  📝 มีหมายเหตุ ({noteCount})
                 </button>
               </div>
             </div>
@@ -281,6 +334,12 @@ export default function StaffMeterReadingPage() {
                               </span>
                             )}
                           </div>
+                          {log?.note?.trim() && (
+                            <div className="mt-1.5 inline-flex items-start gap-1 px-2 py-0.5 bg-amber-50 border border-amber-300 text-amber-950 rounded-lg text-[11px] font-medium max-w-full">
+                              <span className="shrink-0">📝</span>
+                              <span className="break-words">หมายเหตุ: {log.note}</span>
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -321,7 +380,7 @@ export default function StaffMeterReadingPage() {
         )}
       </main>
 
-      {readingRoom && (
+      {readingRoom && period && (
         <MeterReadingModal
           key={readingRoom.room_no}
           room={readingRoom}

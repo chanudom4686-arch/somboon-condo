@@ -1,17 +1,18 @@
 'use client';
 
 // Modal component for Previewing, Copying, and Sending Consolidated Multi-Room Bills
-// Version 2.20 - Full Bilingual Preview, Copy-to-Clipboard, One-Click LINE Push & 4-per-A4 Print
+// Version 2.21 - Show Prior Unpaid Arrears Breakdown Per Room in Consolidated Preview
 
 import React, { useState } from 'react';
 import { Room, MeterLog, CondoConfig, BillCalculationResult } from '@/types/condo';
-import { formatRoomNo, formatConsolidatedBillText } from '@/utils/billing';
+import { formatRoomNo, formatConsolidatedBillText, PriorUnpaidSummary } from '@/utils/billing';
 
 interface ConsolidatedBillPreviewModalProps {
   ownerName: string;
   rooms: Room[];
   billMap: Record<string, BillCalculationResult>;
   logMap: Record<string, MeterLog>;
+  priorUnpaidMap?: Record<string, PriorUnpaidSummary>;
   period: string;
   config: Partial<CondoConfig>;
   onClose: () => void;
@@ -25,6 +26,7 @@ export function ConsolidatedBillPreviewModal({
   rooms,
   billMap,
   logMap,
+  priorUnpaidMap = {},
   period,
   config,
   onClose,
@@ -36,8 +38,12 @@ export function ConsolidatedBillPreviewModal({
 
   // Compile bill items
   const items = rooms
-    .map((room) => ({ room, bill: billMap[room.room_no] }))
-    .filter((item): item is { room: Room; bill: BillCalculationResult } => !!item.bill);
+    .map((room) => ({
+      room,
+      bill: billMap[room.room_no],
+      priorUnpaid: priorUnpaidMap[room.room_no],
+    }))
+    .filter((item): item is { room: Room; bill: BillCalculationResult; priorUnpaid: PriorUnpaidSummary } => !!item.bill);
 
   const formatted = formatConsolidatedBillText(ownerName, items, period, config);
 
@@ -202,9 +208,11 @@ export function ConsolidatedBillPreviewModal({
                   </span>
                 </div>
                 <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 text-xs">
-                  {items.map(({ room, bill }) => {
+                  {items.map(({ room, bill, priorUnpaid }) => {
                     const isPushed = !!logMap[room.room_no]?.line_push_status;
                     const hasLine = !!room.line_user_id;
+                    const priorAmt = priorUnpaid?.total || 0;
+                    const roomGrandAmt = Number((bill.total_amount + priorAmt).toFixed(2));
 
                     return (
                       <div key={room.room_no} className="p-2.5 hover:bg-slate-50 flex items-center justify-between gap-2">
@@ -217,9 +225,23 @@ export function ConsolidatedBillPreviewModal({
                           </div>
                         </div>
                         <div className="text-right">
-                          <div className="font-bold text-blue-700 font-mono">
-                            {bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
-                          </div>
+                          {priorAmt > 0 ? (
+                            <div className="leading-tight font-mono">
+                              <div className="text-[10px] text-slate-600">
+                                {bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                              </div>
+                              <div className="text-[10px] font-bold text-red-600">
+                                +ค้างเก่า {priorAmt.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                              </div>
+                              <div className="font-bold text-blue-700">
+                                รวม {roomGrandAmt.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="font-bold text-blue-700 font-mono">
+                              {bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                            </div>
+                          )}
                           <div className="text-[10px]">
                             {isPushed ? (
                               <span className="text-emerald-600 font-bold">✅ ส่งบิลแล้ว</span>

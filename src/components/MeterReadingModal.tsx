@@ -1,7 +1,7 @@
 'use client';
 
 // Mobile-optimized Meter Reading Modal with Top-Header Watermark & Uncovered Photo Preview
-// Version 1.7 - Removed room_type badge, gallery file picker, and quick-add buttons to enforce authentic camera capture & manual reading entry
+// Version 1.8 - >20 unit confirmation guard, safe zero-reading baseline preservation, and note separation from bill items
 
 import React, { useState, useRef, useEffect } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
@@ -212,10 +212,19 @@ export const MeterReadingModal: React.FC<MeterReadingModalProps> = ({
     }
 
     if (currMeter < prevMeter) {
-      const confirmSave = window.confirm(
-        `เลขมิเตอร์ครั้งนี้ (${currMeter}) น้อยกว่าครั้งก่อน (${prevMeter})\nยืนยันการบันทึกเป็นกรณีเปลี่ยนมิเตอร์ใหม่ / มิเตอร์วนรอบใช่หรือไม่?`
-      );
+      const confirmMsg =
+        !isAdminMode && currMeter === 0 && prevMeter > 0
+          ? `คุณกรอกเลขมิเตอร์เป็น 0 (ครั้งก่อนคือ ${prevMeter})\n\nระบบจะบันทึกเลข 0 ของรอบนี้ไว้ให้แอดมินตรวจสอบรูปถ่าย และจะ "ไม่เขียนทับ" เลขตั้งต้นเดิม (${prevMeter}) ของห้องจนกว่าแอดมินจะยืนยันครับ\n\nยืนยันการบันทึกใช่หรือไม่?`
+          : `เลขมิเตอร์ครั้งนี้ (${currMeter}) น้อยกว่าครั้งก่อน (${prevMeter})\nยืนยันการบันทึกเป็นกรณีเปลี่ยนมิเตอร์ใหม่ / มิเตอร์วนรอบใช่หรือไม่?`;
+      const confirmSave = window.confirm(confirmMsg);
       if (!confirmSave) return;
+    }
+
+    if (unitsUsed > 20) {
+      const confirmHigh = window.confirm(
+        `⚠️ ห้อง ${formatRoomNo(room.room_no)} ใช้น้ำสูงผิดปกติ (${unitsUsed} หน่วย — เกิน 20 หน่วย)\n• ครั้งก่อน: ${prevMeter}\n• ครั้งนี้: ${currMeter}\n\nโปรดตรวจสอบตัวเลขหน้าปัดอีกครั้ง ยืนยันการบันทึกใช่หรือไม่?`
+      );
+      if (!confirmHigh) return;
     }
 
     setIsSaving(true);
@@ -259,7 +268,7 @@ export const MeterReadingModal: React.FC<MeterReadingModalProps> = ({
         period,
         config,
         existingLog ? Number(existingLog.special_items) || 0 : 0,
-        existingLog?.special_items_note || note || '',
+        existingLog?.special_items_note || '',
         Number(room.outstanding_balance) || 0,
         prevMeter,
         existingLog ? Number(existingLog.late_fee) || 0 : 0,
@@ -295,24 +304,48 @@ export const MeterReadingModal: React.FC<MeterReadingModalProps> = ({
         throw new Error('บันทึกประวัติมิเตอร์ไม่สำเร็จ: ' + logErr.message);
       }
 
-      const { data: updatedRoomData, error: roomErr } = await supabase
-        .from('rooms')
-        .update({
-          latest_meter: currMeter,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('room_no', room.room_no)
-        .select()
-        .single();
+      const shouldPreserveLatestMeter = !isAdminMode && currMeter === 0 && prevMeter > 0;
+      let updatedRoom: Room = shouldPreserveLatestMeter
+        ? room
+        : {
+            ...room,
+            latest_meter: currMeter,
+          };
 
-      if (roomErr) {
-        throw new Error('ไม่สามารถอัปเดตข้อมูลห้องได้: ' + roomErr.message);
+      if (shouldPreserveLatestMeter) {
+        const { data: updatedRoomData, error: roomErr } = await supabase
+          .from('rooms')
+          .update({
+            updated_at: new Date().toISOString(),
+          })
+          .eq('room_no', room.room_no)
+          .select()
+          .single();
+
+        if (roomErr) {
+          throw new Error('ไม่สามารถอัปเดตข้อมูลห้องได้: ' + roomErr.message);
+        }
+        if (updatedRoomData) {
+          updatedRoom = updatedRoomData;
+        }
+      } else {
+        const { data: updatedRoomData, error: roomErr } = await supabase
+          .from('rooms')
+          .update({
+            latest_meter: currMeter,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('room_no', room.room_no)
+          .select()
+          .single();
+
+        if (roomErr) {
+          throw new Error('ไม่สามารถอัปเดตข้อมูลห้องได้: ' + roomErr.message);
+        }
+        if (updatedRoomData) {
+          updatedRoom = updatedRoomData;
+        }
       }
-
-      const updatedRoom: Room = updatedRoomData || {
-        ...room,
-        latest_meter: currMeter,
-      };
 
       onSaved(updatedRoom);
 
@@ -522,9 +555,9 @@ export const MeterReadingModal: React.FC<MeterReadingModalProps> = ({
               </div>
             )}
 
-            {unitsUsed > 40 && (
+            {unitsUsed > 20 && (
               <div className="bg-amber-50 border border-amber-300 text-amber-800 text-xs p-2.5 rounded-xl font-medium">
-                ⚠️ ใช้น้ำสูงผิดปกติ ({unitsUsed} หน่วย) โปรดเทียบตัวเลขกับรูปถ่ายอีกครั้ง
+                ⚠️ ใช้น้ำสูงเกิน 20 หน่วย ({unitsUsed} หน่วย) โปรดเทียบตัวเลขกับรูปถ่ายอีกครั้ง
               </div>
             )}
 

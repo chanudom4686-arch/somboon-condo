@@ -106,7 +106,7 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
 
   // Multi-item state list
   const [items, setItems] = useState<CustomBillLineItem[]>(() =>
-    parseExistingLineItems(meterLog?.special_items_note || meterLog?.note, initialSpecial)
+    parseExistingLineItems(meterLog?.special_items_note, initialSpecial)
   );
 
   // New item draft input row
@@ -274,7 +274,7 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
             prepaid_deducted: finalBill.prepaid_deducted,
             total_amount: finalBill.total_amount,
             meter_photo_url: meterLog?.meter_photo_url || null,
-            note: finalSpecialNote || meterLog?.note || null,
+            note: meterLog?.note || null,
             is_verified: true,
             recorded_at: new Date().toISOString(),
           },
@@ -359,7 +359,7 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
               contribution_deducted: oBill.contribution_deducted,
               prepaid_deducted: oBill.prepaid_deducted,
               total_amount: oBill.total_amount,
-              note: finalSpecialNote || oLog?.note || null,
+              note: oLog?.note || null,
               is_verified: true,
               recorded_at: oLog?.recorded_at || new Date().toISOString(),
             },
@@ -437,6 +437,18 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
               </div>
             </div>
           </div>
+
+          {meterLog?.note?.trim() && (
+            <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-amber-950 text-xs flex items-start gap-2">
+              <span className="text-base shrink-0">📝</span>
+              <div>
+                <div className="font-bold text-amber-900">
+                  หมายเหตุจากพนักงานจดมิเตอร์ (ข้อมูลภายใน — ไม่พิมพ์บนบิลลูกบ้าน):
+                </div>
+                <div className="mt-0.5 break-words">{meterLog.note}</div>
+              </div>
+            </div>
+          )}
 
           {/* 2. All Bill Line Items Table (Standard + Custom Added Items with Delete Button) */}
           <div className="border border-slate-200 rounded-xl overflow-hidden">

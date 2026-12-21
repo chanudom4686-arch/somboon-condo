@@ -89,7 +89,7 @@ export const BatchDeductionModal: React.FC<BatchDeductionModalProps> = ({
           period,
           config,
           log ? Number(log.special_items) || 0 : 0,
-          log?.special_items_note || log?.note || '',
+          log?.special_items_note || '',
           Number(room.outstanding_balance) || 0,
           prev,
           log ? Number(log.late_fee) || 0 : 0,

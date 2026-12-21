@@ -1,7 +1,7 @@
 'use client';
 
 // Main Application Page for Condo 674 Management System
-// Version 2.30 - Auto Late Fee Engine (09:00 AM), Unpaid No-LINE Selection & Printing, and Payments KPI Arrears Summary
+// Version 2.32 - Clear Inline Drafts & Sync allYearLogs on Save, Show Prior Arrears in Multi-Room Cards
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
@@ -10,6 +10,8 @@ import {
   formatRoomNo,
   calculateBill,
   calculateBillWithAutoLateFee,
+  calculatePriorUnpaidArrears,
+  PriorUnpaidSummary,
   isNormalRoomStatus,
   formatConsolidatedBillText,
   isPeriodPastDue,
@@ -35,6 +37,7 @@ import { LineSystemMessageEditor } from '@/components/LineSystemMessageEditor';
 import { BatchDeductionModal } from '@/components/BatchDeductionModal';
 import { ConsolidatedBillPreviewModal } from '@/components/ConsolidatedBillPreviewModal';
 import { AdminLineLinkModal, LineRecentUser } from '@/components/AdminLineLinkModal';
+import { ZoomablePhotoViewer } from '@/components/ZoomablePhotoViewer';
 
 const THAI_MONTHS = [
   { num: '01', label: '01 - มกราคม' },
@@ -91,7 +94,8 @@ export default function AdminCondoApp() {
   // Shared Search Input (Room Range Buttons Removed as Requested)
   const [searchQuery, setSearchQuery] = useState('');
   const [txStatusFilter, setTxStatusFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
-  const [auditFilter, setAuditFilter] = useState<'all' | 'has_photo' | 'unverified' | 'verified' | 'anomaly' | 'unread'>('all');
+  const [auditFilter, setAuditFilter] = useState<'all' | 'has_note' | 'over_20' | 'anomaly' | 'no_photo' | 'has_photo' | 'unverified' | 'verified' | 'unread'>('all');
+  const [onlyPriorArrearsInBilling, setOnlyPriorArrearsInBilling] = useState<boolean>(false);
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'unpaid' | 'partial' | 'overdue' | 'unpaid_no_line' | 'unpaid_has_line' | 'paid' | 'receipt_unsent' | 'receipt_sent' | 'late_paid' | 'line_notified' | 'phone_called' | 'multi_room'>('all');
   const [roomsViewMode, setRoomsViewMode] = useState<'individual' | 'by_owner'>('individual');
   const [billingViewMode, setBillingViewMode] = useState<'individual' | 'by_owner'>('individual');
@@ -106,7 +110,7 @@ export default function AdminCondoApp() {
   const [batchReceiptFilterMode, setBatchReceiptFilterMode] = useState<'unsent' | 'all'>('unsent');
 
   // Inline Meter Editing Drafts in Audit Tab
-  const [inlineEdits, setInlineEdits] = useState<Record<string, { prev: string; curr: string }>>({});
+  const [inlineEdits, setInlineEdits] = useState<Record<string, { prev: string; curr: string; note?: string }>>({});
   const [savingRoomNo, setSavingRoomNo] = useState<string | null>(null);
   const [savedToastRoomNo, setSavedToastRoomNo] = useState<string | null>(null);
 
@@ -389,11 +393,32 @@ export default function AdminCondoApp() {
     const curr = Number(log.curr_meter) || 0;
     const units = Number(log.units_used) || 0;
 
-    if (curr < prev) return '🚨 เลขมิเตอร์น้อยกว่าครั้งก่อน';
-    if (!log.meter_photo_url) return '⚠️ จดเลขแล้วแต่ไม่มีรูปถ่าย';
-    if (units > 30) return `⚠️ ใช้น้ำสูงผิดปกติ (${units} หน่วย)`;
+    if (curr < prev) {
+      return curr === 0 && prev > 0
+        ? '🚨 เลขมิเตอร์น้อยกว่าครั้งก่อน (กรอก 0 รออ่านรูป)'
+        : '🚨 เลขมิเตอร์น้อยกว่าครั้งก่อน';
+    }
+    if (units > 20) return `⚠️ ใช้น้ำสูงเกิน 20 หน่วย (${units} หน่วย)`;
     if (units === 0 && room.status === 'ปกติ') return 'ℹ️ ใช้น้ำ 0 หน่วย (โปรดเช็ครูป)';
+    if (!log.meter_photo_url) return '📷 จดเลขแล้วแต่ไม่มีรูปถ่าย';
     return null;
+  };
+
+  const isCriticalAuditRoom = (room: Room, log?: MeterLog): boolean => {
+    if (!log) return false;
+    const prev = Number(log.prev_meter) || 0;
+    const curr = Number(log.curr_meter) || 0;
+    const units = Number(log.units_used) || 0;
+    const hasNote = !!log.note?.trim();
+    return curr < prev || units > 20 || hasNote;
+  };
+
+  const isNumericAnomaly = (room: Room, log?: MeterLog): boolean => {
+    if (!log) return false;
+    const prev = Number(log.prev_meter) || 0;
+    const curr = Number(log.curr_meter) || 0;
+    const units = Number(log.units_used) || 0;
+    return curr < prev || units > 20 || (units === 0 && room.status === 'ปกติ');
   };
 
   const readCount = useMemo(
@@ -404,14 +429,97 @@ export default function AdminCondoApp() {
     () => rooms.filter((r) => !!logMap[r.room_no]?.meter_photo_url).length,
     [rooms, logMap]
   );
+  const noPhotoCount = useMemo(
+    () => rooms.filter((r) => !!logMap[r.room_no] && !logMap[r.room_no]?.meter_photo_url).length,
+    [rooms, logMap]
+  );
+  const noteCount = useMemo(
+    () => rooms.filter((r) => !!logMap[r.room_no]?.note?.trim()).length,
+    [rooms, logMap]
+  );
+  const over20Count = useMemo(
+    () => rooms.filter((r) => !!logMap[r.room_no] && (Number(logMap[r.room_no].units_used) || 0) > 20).length,
+    [rooms, logMap]
+  );
   const verifiedCount = useMemo(
     () => rooms.filter((r) => !!logMap[r.room_no]?.is_verified).length,
     [rooms, logMap]
   );
   const anomalyCount = useMemo(
-    () => rooms.filter((r) => !!getRoomAnomaly(r, logMap[r.room_no])).length,
+    () => rooms.filter((r) => isNumericAnomaly(r, logMap[r.room_no])).length,
     [rooms, logMap]
   );
+  const unverifiedAlertStats = useMemo(() => {
+    let currLtPrev = 0;
+    let over20 = 0;
+    let withNote = 0;
+    rooms.forEach((r) => {
+      const l = logMap[r.room_no];
+      if (!l || l.is_verified) return;
+      if ((Number(l.curr_meter) || 0) < (Number(l.prev_meter) || 0)) currLtPrev += 1;
+      if ((Number(l.units_used) || 0) > 20) over20 += 1;
+      if (l.note?.trim()) withNote += 1;
+    });
+    return { currLtPrev, over20, withNote, hasAny: currLtPrev > 0 || over20 > 0 || withNote > 0 };
+  }, [rooms, logMap]);
+
+  const logsByRoom = useMemo(() => {
+    const map: Record<string, MeterLog[]> = {};
+    allYearLogs.forEach((l) => {
+      if (!l.room_no) return;
+      if (!map[l.room_no]) map[l.room_no] = [];
+      map[l.room_no].push(l);
+    });
+    return map;
+  }, [allYearLogs]);
+
+  const prevMonthUnitsMap = useMemo(() => {
+    const map: Record<string, { period: string; units: number }> = {};
+    rooms.forEach((r) => {
+      const roomLogs = logsByRoom[r.room_no] || [];
+      const priorLogs = roomLogs
+        .filter((l) => l.period && l.period < period)
+        .sort((a, b) => (b.period || '').localeCompare(a.period || ''));
+      if (priorLogs.length > 0) {
+        map[r.room_no] = {
+          period: priorLogs[0].period,
+          units: Number(priorLogs[0].units_used) || 0,
+        };
+      }
+    });
+    return map;
+  }, [rooms, logsByRoom, period]);
+
+  const priorUnpaidMap = useMemo(() => {
+    const map: Record<string, PriorUnpaidSummary> = {};
+    rooms.forEach((r) => {
+      map[r.room_no] = calculatePriorUnpaidArrears(
+        r,
+        logsByRoom[r.room_no] || [],
+        period,
+        config,
+        nowDate
+      );
+    });
+    return map;
+  }, [rooms, logsByRoom, period, config, nowDate]);
+
+  const priorArrearsStats = useMemo(() => {
+    const roomNos: string[] = [];
+    let totalAmount = 0;
+    rooms.forEach((r) => {
+      const amt = priorUnpaidMap[r.room_no]?.total || 0;
+      if (amt > 0) {
+        roomNos.push(r.room_no);
+        totalAmount += amt;
+      }
+    });
+    return {
+      roomCount: roomNos.length,
+      totalAmount: Number(totalAmount.toFixed(2)),
+      roomNos,
+    };
+  }, [rooms, priorUnpaidMap]);
   const readPercentage = useMemo(() => {
     if (rooms.length === 0) return 0;
     return Math.round((readCount / rooms.length) * 100);
@@ -496,11 +604,18 @@ export default function AdminCondoApp() {
       let matchesTabFilter = true;
 
       if (activeTab === 'audit') {
-        if (auditFilter === 'has_photo') matchesTabFilter = isRead && !!log?.meter_photo_url;
+        if (auditFilter === 'has_note') matchesTabFilter = !!log?.note?.trim();
+        else if (auditFilter === 'over_20') matchesTabFilter = isRead && (Number(log?.units_used) || 0) > 20;
+        else if (auditFilter === 'has_photo') matchesTabFilter = isRead && !!log?.meter_photo_url;
+        else if (auditFilter === 'no_photo') matchesTabFilter = isRead && !log?.meter_photo_url;
         else if (auditFilter === 'unverified') matchesTabFilter = isRead && !log?.is_verified;
         else if (auditFilter === 'verified') matchesTabFilter = isRead && !!log?.is_verified;
-        else if (auditFilter === 'anomaly') matchesTabFilter = !!getRoomAnomaly(r, log);
+        else if (auditFilter === 'anomaly') matchesTabFilter = isNumericAnomaly(r, log);
         else if (auditFilter === 'unread') matchesTabFilter = !isRead;
+      } else if (activeTab === 'billing') {
+        if (onlyPriorArrearsInBilling) {
+          matchesTabFilter = (priorUnpaidMap[r.room_no]?.total || 0) > 0;
+        }
       } else if (activeTab === 'payments') {
         const isReceiptSent =
           log?.followup_status === 'receipt_sent' || (!!log?.slip_url && log.slip_url.includes('receipt'));
@@ -521,7 +636,32 @@ export default function AdminCondoApp() {
 
       return matchesSearch && matchesTabFilter;
     });
-  }, [rooms, searchQuery, auditFilter, paymentFilter, activeTab, logMap, isCurrentPeriodPastDue, ownerCountMap]);
+  }, [rooms, searchQuery, auditFilter, paymentFilter, activeTab, logMap, isCurrentPeriodPastDue, ownerCountMap, onlyPriorArrearsInBilling, priorUnpaidMap]);
+
+  // Keyboard ArrowLeft / ArrowRight navigation inside Lightbox modal
+  useEffect(() => {
+    if (!lightboxRoom) return;
+    const handleKeyNav = (e: KeyboardEvent) => {
+      const tag = (document.activeElement?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const list = filteredRooms.length > 0 ? filteredRooms : rooms;
+        const currIdx = list.findIndex((r) => r.room_no === lightboxRoom.room_no);
+        if (currIdx > 0) setLightboxRoom(list[currIdx - 1]);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        const list = filteredRooms.length > 0 ? filteredRooms : rooms;
+        const currIdx = list.findIndex((r) => r.room_no === lightboxRoom.room_no);
+        if (currIdx >= 0 && currIdx + 1 < list.length) setLightboxRoom(list[currIdx + 1]);
+      } else if (e.key === 'Escape') {
+        setLightboxRoom(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyNav);
+    return () => window.removeEventListener('keydown', handleKeyNav);
+  }, [lightboxRoom, filteredRooms, rooms]);
 
   const calculatedBills = useMemo(() => {
     return rooms.map((room) => {
@@ -716,6 +856,7 @@ export default function AdminCondoApp() {
       draft?.prev !== undefined && draft.prev !== '' ? Number(draft.prev) : defaultPrev;
     const currMeter =
       draft?.curr !== undefined && draft.curr !== '' ? Number(draft.curr) : defaultCurr;
+    const noteVal = draft?.note !== undefined ? draft.note : (log?.note || '');
     const unitsUsed = Math.max(0, currMeter - prevMeter);
 
     setSavingRoomNo(room.room_no);
@@ -726,7 +867,7 @@ export default function AdminCondoApp() {
         period,
         config,
         log ? Number(log.special_items) || 0 : 0,
-        log?.special_items_note || log?.note || '',
+        log?.special_items_note || '',
         Number(room.outstanding_balance) || 0,
         prevMeter,
         log ? Number(log.late_fee) || 0 : 0,
@@ -749,12 +890,12 @@ export default function AdminCondoApp() {
             common_fee_amount: billCalc.common_fee,
             late_fee: billCalc.late_fee,
             special_items: billCalc.special_items,
-            special_items_note: billCalc.special_items_note || null,
+            special_items_note: log?.special_items_note || null,
             contribution_deducted: billCalc.contribution_deducted,
             prepaid_deducted: billCalc.prepaid_deducted,
             total_amount: billCalc.total_amount,
             meter_photo_url: log?.meter_photo_url || null,
-            note: log?.note || null,
+            note: noteVal.trim() || null,
             is_verified: true,
             recorded_at: new Date().toISOString(),
           },
@@ -774,14 +915,31 @@ export default function AdminCondoApp() {
         .eq('room_no', room.room_no);
 
       if (savedLog) {
+        const saved = savedLog as MeterLog;
         setMeterLogs((prevLogs) => {
           const exists = prevLogs.some((l) => l.room_no === room.room_no);
           if (exists) {
-            return prevLogs.map((l) => (l.room_no === room.room_no ? (savedLog as MeterLog) : l));
+            return prevLogs.map((l) => (l.room_no === room.room_no ? saved : l));
           }
-          return [...prevLogs, savedLog as MeterLog];
+          return [...prevLogs, saved];
+        });
+        setAllYearLogs((prevAll) => {
+          const exists = prevAll.some((l) => l.period === saved.period && l.room_no === saved.room_no);
+          if (exists) {
+            return prevAll.map((l) =>
+              l.period === saved.period && l.room_no === saved.room_no ? saved : l
+            );
+          }
+          return [saved, ...prevAll];
         });
       }
+
+      setInlineEdits((prev) => {
+        if (!(room.room_no in prev)) return prev;
+        const next = { ...prev };
+        delete next[room.room_no];
+        return next;
+      });
 
       setRooms((prevRooms) =>
         prevRooms.map((r) => (r.room_no === room.room_no ? { ...r, latest_meter: currMeter } : r))
@@ -821,12 +979,58 @@ export default function AdminCondoApp() {
 
   const handleVerifyAllReadLogs = async () => {
     try {
-      await supabase
+      const unverifiedRooms = rooms.filter((r) => {
+        const l = logMap[r.room_no];
+        return !!l && !l.is_verified;
+      });
+      if (unverifiedRooms.length === 0) {
+        alert('✅ ไม่มีห้องที่รอตรวจสอบในรอบนี้แล้วครับ');
+        return;
+      }
+
+      const skippedRooms = unverifiedRooms.filter((r) => isCriticalAuditRoom(r, logMap[r.room_no]));
+      const safeRooms = unverifiedRooms.filter((r) => !isCriticalAuditRoom(r, logMap[r.room_no]));
+
+      if (safeRooms.length === 0) {
+        alert(
+          `⚠️ ห้องที่ยังไม่ยืนยันทั้งหมด (${skippedRooms.length} ห้อง) ล้วนมีแจ้งเตือนสำคัญ (มิเตอร์ถอยหลัง / เกิน 20 หน่วย / มีหมายเหตุ)\n` +
+            `ห้องที่ควรตรวจเอง: ${skippedRooms.map((r) => formatRoomNo(r.room_no)).join(', ')}\n\n` +
+            `กรุณากดเปิดตรวจทีละห้องเพื่อความปลอดภัยครับ`
+        );
+        return;
+      }
+
+      const skippedPreview =
+        skippedRooms.length > 0
+          ? `\n\n🛡️ ระบบจะข้ามห้องที่มีแจ้งเตือนไว้ให้ตรวจเอง ${skippedRooms.length} ห้อง:\n${skippedRooms
+              .map((r) => formatRoomNo(r.room_no))
+              .join(', ')}`
+          : '';
+      const ok = window.confirm(
+        `ยืนยันตรวจสอบความถูกต้องเฉพาะห้องปกติจำนวน ${safeRooms.length} ห้อง ในรอบ ${period}?${skippedPreview}`
+      );
+      if (!ok) return;
+
+      const safeRoomNos = safeRooms.map((r) => r.room_no);
+      const { error } = await supabase
         .from('meter_logs')
         .update({ is_verified: true })
-        .eq('period', period);
-      setMeterLogs((prev) => prev.map((l) => ({ ...l, is_verified: true })));
-      alert(`✅ ยืนยันความถูกต้องของค่ามิเตอร์ที่จดแล้วทั้งหมดในรอบ ${period} เรียบร้อยแล้ว`);
+        .eq('period', period)
+        .in('room_no', safeRoomNos);
+      if (error) throw error;
+
+      const safeSet = new Set(safeRoomNos);
+      setMeterLogs((prev) =>
+        prev.map((l) => (safeSet.has(l.room_no) ? { ...l, is_verified: true } : l))
+      );
+      alert(
+        `✅ ยืนยันห้องปกติเรียบร้อย ${safeRoomNos.length} ห้อง` +
+          (skippedRooms.length > 0
+            ? `\n⚠️ ข้ามไว้รอตรวจเอง ${skippedRooms.length} ห้อง (${skippedRooms
+                .map((r) => formatRoomNo(r.room_no))
+                .join(', ')})`
+            : '')
+      );
     } catch (err: any) {
       alert('เกิดข้อผิดพลาด: ' + err.message);
     }
@@ -1659,14 +1863,30 @@ export default function AdminCondoApp() {
                     </button>
                   </div>
 
-                  <div className="bg-white p-3.5 rounded-2xl border border-amber-200 bg-amber-50/40 shadow-xs">
-                    <span className="text-amber-800 font-bold block">⚠️ จุดสังเกต / ควรตรวจเช็ค</span>
-                    <div className="text-lg font-bold text-amber-700 font-mono mt-0.5">
-                      {anomalyCount} ห้อง
+                  <div className="bg-white p-3.5 rounded-2xl border border-amber-200 bg-amber-50/40 shadow-xs flex flex-col justify-between">
+                    <div
+                      onClick={() => setAuditFilter('anomaly')}
+                      className="cursor-pointer"
+                    >
+                      <span className="text-amber-800 font-bold block">⚠️ จุดสังเกต / ควรตรวจเช็ค</span>
+                      <div className="text-lg font-bold text-amber-700 font-mono mt-0.5">
+                        {anomalyCount} ห้อง
+                      </div>
+                      <span className="text-[11px] text-amber-700 block">
+                        ถอยหลัง / เกิน 20 น. ({over20Count}) / 0 หน่วย
+                      </span>
                     </div>
-                    <span className="text-[11px] text-amber-700">
-                      น้ำ 0 หน่วย / สูงเกิน 30 หน่วย / ไม่มีรูป
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAuditFilter('has_note')}
+                      className={`mt-1.5 w-full px-2 py-1 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer ${
+                        noteCount > 0
+                          ? 'bg-violet-600 hover:bg-violet-700 text-white shadow-xs'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      <span>📝 มีหมายเหตุพนักงาน: {noteCount} ห้อง</span>
+                    </button>
                   </div>
 
                   <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between">
@@ -1690,19 +1910,26 @@ export default function AdminCondoApp() {
                   <div className="flex flex-wrap gap-1.5">
                     {[
                       { id: 'all', label: `ทั้งหมด (${rooms.length})` },
+                      { id: 'has_note', label: `📝 มีหมายเหตุ (${noteCount})`, highlight: noteCount > 0 ? 'violet' : undefined },
+                      { id: 'over_20', label: `💧 เกิน 20 หน่วย (${over20Count})`, highlight: over20Count > 0 ? 'rose' : undefined },
+                      { id: 'anomaly', label: `⚠️ ควรตรวจซ้ำ (${anomalyCount})` },
                       { id: 'has_photo', label: `📷 มีรูปถ่าย (${withPhotoCount})` },
+                      { id: 'no_photo', label: `🚫 ไม่มีรูป (${noPhotoCount})` },
                       { id: 'unverified', label: `⏳ รอนิติตรวจ (${Math.max(0, readCount - verifiedCount)})` },
                       { id: 'verified', label: `✅ ตรวจยืนยันแล้ว (${verifiedCount})` },
-                      { id: 'anomaly', label: `⚠️ ควรตรวจซ้ำ (${anomalyCount})` },
                       { id: 'unread', label: `ยังไม่จด (${rooms.length - readCount})` },
                     ].map((f) => (
                       <button
                         key={f.id}
                         type="button"
                         onClick={() => setAuditFilter(f.id as any)}
-                        className={`px-3 py-1.5 rounded-xl font-bold transition ${
+                        className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer ${
                           auditFilter === f.id
                             ? 'bg-blue-600 text-white shadow-xs'
+                            : f.highlight === 'violet'
+                            ? 'bg-violet-50 text-violet-800 border border-violet-300 hover:bg-violet-100'
+                            : f.highlight === 'rose'
+                            ? 'bg-rose-50 text-rose-800 border border-rose-300 hover:bg-rose-100'
                             : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                         }`}
                       >
@@ -1867,6 +2094,22 @@ export default function AdminCondoApp() {
                                   {anomaly}
                                 </div>
                               )}
+
+                              {log?.note?.trim() && (
+                                <button
+                                  type="button"
+                                  onClick={() => setLightboxRoom(room)}
+                                  className="mt-1.5 w-full text-left px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 rounded-lg text-[11px] font-medium flex items-start justify-between gap-2 transition cursor-pointer"
+                                  title="คลิกเพื่อเปิดดูรูปและแก้ไขหมายเหตุ"
+                                >
+                                  <span className="break-words">
+                                    <b className="text-violet-800">📝 หมายเหตุพนักงาน:</b> {log.note}
+                                  </span>
+                                  <span className="text-[10px] text-violet-700 font-bold underline shrink-0">
+                                    ดู/แก้
+                                  </span>
+                                </button>
+                              )}
                             </div>
 
                             <div className="grid grid-cols-3 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
@@ -1881,6 +2124,7 @@ export default function AdminCondoApp() {
                                     setInlineEdits((prev) => ({
                                       ...prev,
                                       [room.room_no]: {
+                                        ...prev[room.room_no],
                                         prev: e.target.value,
                                         curr: currVal,
                                       },
@@ -1902,6 +2146,7 @@ export default function AdminCondoApp() {
                                     setInlineEdits((prev) => ({
                                       ...prev,
                                       [room.room_no]: {
+                                        ...prev[room.room_no],
                                         prev: prevVal,
                                         curr: e.target.value,
                                       },
@@ -1912,9 +2157,14 @@ export default function AdminCondoApp() {
                               </div>
 
                               <div className="flex flex-col justify-center items-end pr-1">
-                                <span className="text-sm font-bold font-mono text-emerald-700">
+                                <span className={`text-sm font-bold font-mono ${unitsUsed > 20 ? 'text-rose-700' : 'text-emerald-700'}`}>
                                   ใช้ {unitsUsed} หน่วย
                                 </span>
+                                {prevMonthUnitsMap[room.room_no] && (
+                                  <span className="text-[10px] text-indigo-700 font-medium">
+                                    เดือนก่อน ({prevMonthUnitsMap[room.room_no].period}): {prevMonthUnitsMap[room.room_no].units} น.
+                                  </span>
+                                )}
                                 <span className="text-[10px] text-slate-600">
                                   ค่าน้ำ(35): {waterAmt.toLocaleString()} บ.
                                 </span>
@@ -2006,9 +2256,62 @@ export default function AdminCondoApp() {
                   </div>
                 </div>
 
+                {/* Pre-Billing Readiness Alert Banner */}
+                {unverifiedAlertStats.hasAny && (
+                  <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+                    <div className="flex items-center gap-2 font-bold">
+                      <span className="text-base">🚦</span>
+                      <span>
+                        ก่อนออกบิล/ส่ง LINE: ยังมีรายการที่ควรตรวจยืนยันก่อน —
+                        {unverifiedAlertStats.currLtPrev > 0 && ` มิเตอร์ถอยหลัง ${unverifiedAlertStats.currLtPrev} ห้อง`}
+                        {unverifiedAlertStats.over20 > 0 && ` • เกิน 20 หน่วย ${unverifiedAlertStats.over20} ห้อง`}
+                        {unverifiedAlertStats.withNote > 0 && ` • มีหมายเหตุ ${unverifiedAlertStats.withNote} ห้อง`}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {unverifiedAlertStats.withNote > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('audit');
+                            setAuditFilter('has_note');
+                          }}
+                          className="px-2.5 py-1 bg-violet-600 hover:bg-violet-700 text-white rounded-lg font-bold cursor-pointer"
+                        >
+                          📝 ไปดูหมายเหตุ ({unverifiedAlertStats.withNote})
+                        </button>
+                      )}
+                      {unverifiedAlertStats.over20 > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('audit');
+                            setAuditFilter('over_20');
+                          }}
+                          className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold cursor-pointer"
+                        >
+                          💧 เกิน 20 หน่วย ({unverifiedAlertStats.over20})
+                        </button>
+                      )}
+                      {unverifiedAlertStats.currLtPrev > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('audit');
+                            setAuditFilter('anomaly');
+                          }}
+                          className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold cursor-pointer"
+                        >
+                          ⚠️ มิเตอร์ถอยหลัง ({unverifiedAlertStats.currLtPrev})
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {/* Billing View Mode Segmented Controls */}
                 <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-bold text-slate-500 mr-1">มุมมองการออกบิล:</span>
                     <button
                       type="button"
@@ -2036,6 +2339,23 @@ export default function AdminCondoApp() {
                         สรุปตามเจ้าของหลายห้อง ({multiRoomOwners.length} ท่าน / {multiRoomOwners.reduce((s, g) => s + g.rooms.length, 0)} ห้อง)
                       </span>
                     </button>
+                    {billingViewMode === 'individual' && priorArrearsStats.roomCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setOnlyPriorArrearsInBilling((v) => !v)}
+                        className={`px-3.5 py-1.5 rounded-xl font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer ${
+                          onlyPriorArrearsInBilling
+                            ? 'bg-red-600 text-white shadow-xs'
+                            : 'bg-red-50 hover:bg-red-100 text-red-800 border border-red-200'
+                        }`}
+                        title="กรองดูเฉพาะห้องที่มียอดค้างชำระยกมาจากรอบก่อนหน้า"
+                      >
+                        <span>🔴</span>
+                        <span>
+                          มีค้างรอบก่อน ({priorArrearsStats.roomCount} ห้อง / +{priorArrearsStats.totalAmount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.)
+                        </span>
+                      </button>
+                    )}
                   </div>
 
                   {billingViewMode === 'by_owner' && (
@@ -2066,6 +2386,15 @@ export default function AdminCondoApp() {
                     >
                       🖨️ เลือกห้องยังไม่จ่าย ไม่มี LINE ({billingQuickSelectionSets.unpaidNoLineRoomNos.length})
                     </button>
+                    {priorArrearsStats.roomCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedRooms(priorArrearsStats.roomNos)}
+                        className="px-2.5 py-1 bg-red-800 hover:bg-red-700 text-white border border-red-500 rounded-lg font-bold shadow-xs"
+                      >
+                        🔴 เลือกห้องมีค้างเก่ายกมา ({priorArrearsStats.roomCount})
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setSelectedRooms(billingQuickSelectionSets.unpaidAllRoomNos)}
@@ -2194,7 +2523,7 @@ export default function AdminCondoApp() {
                       <div className="bg-gradient-to-br from-purple-50 to-indigo-50 p-3 rounded-xl border border-purple-200 shadow-xs">
                         <span className="text-purple-700 font-bold block">ยอดรวมสุทธิทั้ง {multiRoomOwners.length} ท่าน</span>
                         <span className="text-base font-black text-purple-900 font-mono">
-                          {multiRoomOwners.reduce((s, g) => s + g.rooms.reduce((rs, r) => rs + (billMap[r.room_no]?.total_amount || 0), 0), 0).toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                          {multiRoomOwners.reduce((s, g) => s + g.rooms.reduce((rs, r) => rs + (billMap[r.room_no]?.total_amount || 0) + (priorUnpaidMap[r.room_no]?.total || 0), 0), 0).toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
                         </span>
                       </div>
                     </div>
@@ -2208,7 +2537,8 @@ export default function AdminCondoApp() {
                       ) : (
                         filteredMultiRoomOwners.map((g) => {
                           const ownerBills = g.rooms.map((r) => billMap[r.room_no]).filter(Boolean);
-                          const totalAmt = ownerBills.reduce((s, b) => s + b.total_amount, 0);
+                          const priorTotalAmt = g.rooms.reduce((s, r) => s + (priorUnpaidMap[r.room_no]?.total || 0), 0);
+                          const totalAmt = Number((ownerBills.reduce((s, b) => s + b.total_amount, 0) + priorTotalAmt).toFixed(2));
                           const waterAmt = ownerBills.reduce((s, b) => s + b.water_amount, 0);
                           const waterUnits = ownerBills.reduce((s, b) => s + b.units_used, 0);
                           const wastewaterAmt = ownerBills.reduce((s, b) => s + b.wastewater_amount, 0);
@@ -2317,8 +2647,12 @@ export default function AdminCondoApp() {
                                       type="button"
                                       onClick={async () => {
                                         const items = g.rooms
-                                          .map((room) => ({ room, bill: billMap[room.room_no] }))
-                                          .filter((it): it is { room: Room; bill: BillCalculationResult } => !!it.bill);
+                                          .map((room) => ({
+                                            room,
+                                            bill: billMap[room.room_no],
+                                            priorUnpaid: priorUnpaidMap[room.room_no],
+                                          }))
+                                          .filter((it): it is { room: Room; bill: BillCalculationResult; priorUnpaid: PriorUnpaidSummary } => !!it.bill);
                                         const formatted = formatConsolidatedBillText(g.owner_name, items, period, config);
                                         try {
                                           await navigator.clipboard.writeText(formatted.messageText);
@@ -2408,6 +2742,8 @@ export default function AdminCondoApp() {
                                     if (!b) return null;
                                     const isRoomPushed = !!log?.line_push_status;
                                     const hasLine = !!room.line_user_id;
+                                    const priorAmt = priorUnpaidMap[room.room_no]?.total || 0;
+                                    const roomGrandAmt = Number((b.total_amount + priorAmt).toFixed(2));
 
                                     return (
                                       <div
@@ -2430,10 +2766,26 @@ export default function AdminCondoApp() {
                                         <div className="text-[10px] text-slate-500 font-mono mt-1">
                                           มิเตอร์: {b.prev_meter}➔{b.curr_meter} ({b.units_used} น.)
                                         </div>
-                                        <div className="flex items-center justify-between mt-2 pt-1 border-t border-slate-200/60 font-mono">
-                                          <span className="font-bold text-slate-900">
-                                            {b.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
-                                          </span>
+                                        <div className="flex items-end justify-between mt-2 pt-1 border-t border-slate-200/60 font-mono gap-1">
+                                          <div className="leading-tight">
+                                            {priorAmt > 0 ? (
+                                              <>
+                                                <div className="text-[10px] text-slate-600">
+                                                  {b.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                                                </div>
+                                                <div className="text-[9.5px] font-bold text-red-600">
+                                                  +ค้างเก่า {priorAmt.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                                                </div>
+                                                <div className="font-bold text-slate-900 text-[11px]">
+                                                  รวม {roomGrandAmt.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                                                </div>
+                                              </>
+                                            ) : (
+                                              <span className="font-bold text-slate-900">
+                                                {b.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                                              </span>
+                                            )}
+                                          </div>
                                           {isRoomPushed ? (
                                             <span className="text-[9px] text-emerald-700 font-bold">
                                               ✅ ส่งแล้ว
@@ -2564,6 +2916,17 @@ export default function AdminCondoApp() {
                                     <div className="text-[10px] text-slate-500 truncate max-w-[110px]">
                                       {room.owner_name || room.room_type}
                                     </div>
+                                    {log?.note?.trim() && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setLightboxRoom(room)}
+                                        className="mt-0.5 inline-flex items-center gap-0.5 text-[9.5px] bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 px-1.5 py-0.2 rounded font-bold cursor-pointer"
+                                        title={`หมายเหตุพนักงาน: ${log.note} (คลิกเพื่อดูรูปและแก้ไข)`}
+                                      >
+                                        <span>📝</span>
+                                        <span>มีหมายเหตุ</span>
+                                      </button>
+                                    )}
                                     {isMultiOwner && (
                                       <button
                                         type="button"
@@ -2633,7 +2996,24 @@ export default function AdminCondoApp() {
                                     )}
                                   </td>
                                   <td className="py-2 px-2 text-right font-mono font-bold text-blue-700">
-                                    {bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                                    <div>
+                                      {bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                                    </div>
+                                    {(priorUnpaidMap[room.room_no]?.total || 0) > 0 && (
+                                      <>
+                                        <div
+                                          className="text-[10px] font-bold text-red-600"
+                                          title={priorUnpaidMap[room.room_no].items
+                                            .map((pu) => `รอบ ${pu.period}: ${pu.remainingAmount.toLocaleString()} บ.`)
+                                            .join('\n')}
+                                        >
+                                          +ค้างเก่า {priorUnpaidMap[room.room_no].total.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                                        </div>
+                                        <div className="text-[10px] font-black text-slate-900 border-t border-slate-200 mt-0.5 pt-0.5">
+                                          รวม {(bill.total_amount + priorUnpaidMap[room.room_no].total).toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                                        </div>
+                                      </>
+                                    )}
                                   </td>
                                   <td className="py-2 px-2 text-center">
                                     {log?.line_push_status ? (
@@ -5124,6 +5504,7 @@ export default function AdminCondoApp() {
               : log
               ? String(log.curr_meter)
               : '';
+          const noteVal = draft?.note !== undefined ? draft.note : (log?.note || '');
           const prevNum = Number(prevVal) || 0;
           const currNum = currVal === '' ? prevNum : Number(currVal);
 
@@ -5133,7 +5514,7 @@ export default function AdminCondoApp() {
             period,
             config,
             log ? Number(log.special_items) || 0 : 0,
-            log?.special_items_note || log?.note || '',
+            log?.special_items_note || '',
             Number(lightboxRoom.outstanding_balance) || 0,
             prevNum,
             log ? Number(log.late_fee) || 0 : 0,
@@ -5141,6 +5522,7 @@ export default function AdminCondoApp() {
               ? Number(log.contribution_deducted)
               : 0
           );
+          const lightboxPrevMonth = prevMonthUnitsMap[lightboxRoom.room_no];
 
           return (
             <div
@@ -5192,12 +5574,13 @@ export default function AdminCondoApp() {
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-12 flex-1 overflow-y-auto">
-                  <div className="md:col-span-7 bg-black flex flex-col items-center justify-center p-3 border-b md:border-b-0 md:border-r border-slate-800 min-h-[280px]">
+                  <div className="md:col-span-7 bg-black flex flex-col items-center justify-center border-b md:border-b-0 md:border-r border-slate-800 min-h-[280px] overflow-hidden">
                     {log?.meter_photo_url ? (
-                      <img
+                      <ZoomablePhotoViewer
                         src={log.meter_photo_url}
-                        alt="Meter Full"
-                        className="max-h-[64vh] w-auto object-contain rounded"
+                        alt={`มิเตอร์ห้อง ${formatRoomNo(lightboxRoom.room_no)}`}
+                        resetKey={lightboxRoom.room_no}
+                        enableKeyboardShortcuts={true}
                       />
                     ) : (
                       <div className="py-16 text-center space-y-3">
@@ -5244,7 +5627,7 @@ export default function AdminCondoApp() {
                             onChange={(e) =>
                               setInlineEdits((prev) => ({
                                 ...prev,
-                                [lightboxRoom.room_no]: { prev: e.target.value, curr: currVal },
+                                [lightboxRoom.room_no]: { ...prev[lightboxRoom.room_no], prev: e.target.value, curr: currVal },
                               }))
                             }
                             className="w-full bg-slate-900 border border-slate-600 rounded-xl px-3 py-2 font-mono font-bold text-lg text-slate-200"
@@ -5259,7 +5642,7 @@ export default function AdminCondoApp() {
                             onChange={(e) =>
                               setInlineEdits((prev) => ({
                                 ...prev,
-                                [lightboxRoom.room_no]: { prev: prevVal, curr: e.target.value },
+                                [lightboxRoom.room_no]: { ...prev[lightboxRoom.room_no], prev: prevVal, curr: e.target.value },
                               }))
                             }
                             className="w-full bg-white text-blue-700 border-2 border-sky-400 rounded-xl px-3 py-2 font-mono font-bold text-lg outline-none"
@@ -5283,9 +5666,16 @@ export default function AdminCondoApp() {
 
                         <div className="flex justify-between text-slate-300">
                           <span>จำนวนหน่วยน้ำที่ใช้:</span>
-                          <span className="font-mono font-bold text-emerald-400 text-sm">
-                            {previewBill.units_used} หน่วย
-                          </span>
+                          <div className="text-right">
+                            <span className={`font-mono font-bold text-sm ${previewBill.units_used > 20 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                              {previewBill.units_used} หน่วย
+                            </span>
+                            {lightboxPrevMonth && (
+                              <span className="ml-2 text-[10px] text-sky-300 font-mono">
+                                (เดือนก่อน {lightboxPrevMonth.period}: {lightboxPrevMonth.units} น.)
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <div className="flex justify-between text-slate-300">
                           <span>1. ค่าน้ำประปา ({previewBill.units_used} × {previewBill.water_rate} บ.):</span>
@@ -5328,6 +5718,50 @@ export default function AdminCondoApp() {
                             {previewBill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท
                           </span>
                         </div>
+                      </div>
+
+                      <div className="bg-amber-950/50 border border-amber-500/60 p-3 rounded-xl space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[11px] font-bold text-amber-300">
+                            📝 หมายเหตุหน้าห้อง (ข้อมูลภายใน — ไม่พิมพ์บนบิลลูกบ้าน)
+                          </label>
+                          {noteVal.trim() && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setInlineEdits((prev) => ({
+                                  ...prev,
+                                  [lightboxRoom.room_no]: {
+                                    ...prev[lightboxRoom.room_no],
+                                    prev: prevVal,
+                                    curr: currVal,
+                                    note: '',
+                                  },
+                                }))
+                              }
+                              className="text-[10px] text-amber-200 hover:text-white underline cursor-pointer"
+                            >
+                              ล้างข้อความ
+                            </button>
+                          )}
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={noteVal}
+                          onChange={(e) =>
+                            setInlineEdits((prev) => ({
+                              ...prev,
+                              [lightboxRoom.room_no]: {
+                                ...prev[lightboxRoom.room_no],
+                                prev: prevVal,
+                                curr: currVal,
+                                note: e.target.value,
+                              },
+                            }))
+                          }
+                          placeholder="ไม่มีหมายเหตุ (แอดมินสามารถพิมพ์บันทึกเพิ่มเติมได้)"
+                          className="w-full bg-slate-950 border border-amber-500/40 focus:border-amber-400 rounded-lg px-2.5 py-2 text-xs text-amber-100 placeholder:text-slate-500 outline-none resize-none"
+                        />
                       </div>
                     </div>
 
@@ -5469,6 +5903,7 @@ export default function AdminCondoApp() {
           bills={calculatedBills}
           rooms={rooms}
           logMap={logMap}
+          priorUnpaidMap={priorUnpaidMap}
           config={config}
           qrMap={qrMap}
           docType={printDocType}
@@ -5531,6 +5966,7 @@ export default function AdminCondoApp() {
           rooms={consolidatedPreviewOwner.rooms}
           billMap={billMap}
           logMap={logMap}
+          priorUnpaidMap={priorUnpaidMap}
           period={period}
           config={config}
           onClose={() => setConsolidatedPreviewOwner(null)}
