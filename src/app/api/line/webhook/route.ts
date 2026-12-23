@@ -1,7 +1,7 @@
 // LINE OA Webhook Handler with Multi-Room Comma-Separated 3-Step Registration (e.g. "001,002"),
 // Multi-Room Bill/Receipt/Statement Support, Bilingual (TH/EN) Commands, Follow Event Welcome,
-// and Admin Working Hours (12.00 - 24.00) — Text-only (No meter photo sent to residents)
-// Version 2.30 - 2-Layer LINE Bill Verification Guard (PUBLISHED_BILLING_PERIOD + per-room is_verified) with Paid/Unpaid Pending Notices & Statement Leak Protection
+// and Admin Working Hours (12.00 - 24.00)
+// Version 2.31 - Reply with A5 Invoice PNG + Short Copy-Friendly Caption (Single & Consolidated Multi-Room) on "ดูบิล" with Live Total Freshness Check
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
@@ -52,6 +52,92 @@ function formatOrdinalEn(dayStr: string): string {
     default:
       return `${num}th`;
   }
+}
+
+interface InvoiceImageIndexEntry {
+  url: string;
+  total?: number;
+  roomNos?: string[];
+  updatedAt?: string;
+}
+
+function parseInvoiceImageIndex(raw?: string | null): Record<string, InvoiceImageIndexEntry> {
+  if (!raw || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, InvoiceImageIndexEntry>;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+function formatBankNameBilingualWebhook(name: string): string {
+  const clean = (name || '').trim();
+  if (!clean) return 'ธนาคารกสิกรไทย (Kasikornbank)';
+  if (/[A-Za-z]/.test(clean)) return clean;
+  if (clean.includes('กสิกร')) return `${clean} (Kasikornbank)`;
+  if (clean.includes('ไทยพาณิชย์')) return `${clean} (SCB)`;
+  if (clean.includes('กรุงเทพ')) return `${clean} (Bangkok Bank)`;
+  if (clean.includes('กรุงไทย')) return `${clean} (Krungthai Bank)`;
+  if (clean.includes('กรุงศรี')) return `${clean} (Krungsri)`;
+  if (clean.includes('ออมสิน')) return `${clean} (GSB)`;
+  if (clean.includes('ทหารไทยธนชาต') || clean.includes('ทีทีบี')) return `${clean} (ttb)`;
+  return clean;
+}
+
+function buildWebhookInvoiceCaption(params: {
+  roomLabels: string[];
+  period: string;
+  liveTotal: number;
+  storedTotal?: number;
+  dueDay: string;
+  config: Record<string, string>;
+  condoName: string;
+  isConsolidated?: boolean;
+  ownerName?: string;
+  pendingNote?: string;
+}): string {
+  const {
+    roomLabels,
+    period,
+    liveTotal,
+    storedTotal,
+    dueDay,
+    config,
+    condoName,
+    isConsolidated = false,
+    ownerName,
+    pendingNote,
+  } = params;
+  const fmt = (n: number) =>
+    n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const displayBankName = formatBankNameBilingualWebhook(config.BANK_NAME || 'ธนาคารกสิกรไทย');
+  const bankAccNo = config.BANK_ACCOUNT_NO || '146-8-19743-6';
+  const bankAccName = config.BANK_ACCOUNT_NAME || condoName;
+  const roomLine = isConsolidated
+    ? `รวม ${roomLabels.length} ห้อง (${roomLabels.join(', ')})`
+    : `ห้อง ${roomLabels[0] || '-'}`;
+
+  const lines = [
+    `🧾 ใบแจ้งหนี้รอบ ${period} | ${roomLine}${isConsolidated && ownerName ? ` (${ownerName})` : ''}`,
+    `💰 ยอดรวมที่ต้องชำระ: ${fmt(liveTotal)} บาท (ครบกำหนดวันที่ ${dueDay})`,
+  ];
+  if (storedTotal !== undefined && Math.abs(liveTotal - storedTotal) > 0.5) {
+    lines.push(`⚠️ อัปเดตยอดล่าสุด ณ วันนี้ (รวมค่าปรับ/ยอดชำระล่าสุด): ${fmt(liveTotal)} บาท`);
+  }
+  lines.push(
+    `🏦 ${displayBankName}`,
+    `เลขบัญชี: ${bankAccNo}`,
+    `ชื่อบัญชี: ${bankAccName}`,
+    `📲 โอนเงินแล้วส่งรูปสลิปในแชทนี้ได้เลยนะคะ 🙏`
+  );
+  if (pendingNote) {
+    lines.push('', pendingNote);
+  }
+  return lines.join('\n');
 }
 
 async function replyLineMessage(replyToken: string, messages: any[], accessToken: string) {
@@ -1407,7 +1493,9 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
               : [matchedRule.reply_text || ''];
 
           const renderedTexts: string[] = [];
+          const invoiceImageBubbles: any[] = [];
           const extraStudioMediaBubbles: any[] = [];
+          let sentInvoiceImage = false;
 
           if (!isPerRoomMode) {
             // General rules (custom_text, system_fund, system_finance)
@@ -1421,6 +1509,43 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
             const singleCalc = roomCalculations[0];
             if (isBillRule && singleCalc?.isPaidHoldNotice) {
               renderedTexts.push(buildPaidHoldMessage(singleCalc));
+            } else if (isBillRule && singleCalc?.targetRoom) {
+              const invIndex = parseInvoiceImageIndex(config[`INVOICE_IMAGES_${singleCalc.displayPeriod}`]);
+              const storedImg = invIndex[singleCalc.targetRoom.room_no];
+              if (storedImg?.url && storedImg.url.startsWith('https://')) {
+                sentInvoiceImage = true;
+                invoiceImageBubbles.push({
+                  type: 'image',
+                  originalContentUrl: storedImg.url,
+                  previewImageUrl: storedImg.url,
+                });
+                renderedTexts.push(
+                  buildWebhookInvoiceCaption({
+                    roomLabels: [singleCalc.roomNoFormatted],
+                    period: singleCalc.displayPeriod,
+                    liveTotal: singleCalc.totalDueNum,
+                    storedTotal: storedImg.total,
+                    dueDay,
+                    config,
+                    condoName,
+                    pendingNote: singleCalc.pendingReason
+                      ? buildUnpaidPendingFootnote(singleCalc.pendingReason, singleCalc.pendingPeriod)
+                      : undefined,
+                  })
+                );
+              } else {
+                // Fallback to text template if A5 image has not been generated yet
+                ruleBubblesRaw.forEach((b, idx) => {
+                  let rendered = renderSingleTemplate(b, singleCalc, idx === 0);
+                  if (idx === 0 && singleCalc?.pendingReason) {
+                    rendered = `${rendered}\n\n${buildUnpaidPendingFootnote(
+                      singleCalc.pendingReason,
+                      singleCalc.pendingPeriod
+                    )}`;
+                  }
+                  if (rendered) renderedTexts.push(rendered);
+                });
+              }
             } else {
               // Send each bubble as its own separate message balloon! (No combining with join)
               ruleBubblesRaw.forEach((b, idx) => {
@@ -1460,77 +1585,110 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                   ].join('\n')
                 );
               } else {
-                const roomBlocks: string[] = [];
-
-                for (const calc of roomCalculations) {
-                  if (calc.isPaidHoldNotice) {
-                    roomBlocks.push(
-                      [
-                        `🏠 ห้อง / Room: ${calc.roomNoFormatted}`,
-                        `✅ ชำระรอบ ${calc.displayPeriod} เรียบร้อยแล้ว / Paid (รอบ ${calc.pendingPeriod} อยู่ระหว่างตรวจสอบมิเตอร์)`,
-                      ].join('\n')
-                    );
-                    continue;
-                  }
-                  const lines = [
-                    `🏠 ห้อง / Room: ${calc.roomNoFormatted}`,
-                    `• ค่าน้ำประปา / Water: ${Number(calc.waterOnlyAmt.replace(/,/g, '')).toLocaleString()} บ. (${calc.waterUnits} Units [${calc.prevMeter}➔${calc.currMeter}])`,
-                    `• ค่าบำบัดน้ำเสีย / Wastewater: ${Number(calc.wastewaterOnlyAmt.replace(/,/g, '')).toLocaleString()} บ.`,
-                    `• ค่าส่วนกลาง / Common Fee: ${Number(calc.commonFee.replace(/,/g, '')).toLocaleString()} บ.`,
-                  ];
-                  if (calc.extraItems) {
-                    calc.extraItems.trim().split('\n').forEach((l) => lines.push(l));
-                  }
-                  lines.push(`➔ รวมห้องนี้ / Subtotal: ${calc.totalDue} บ. (THB)`);
-                  roomBlocks.push(lines.join('\n'));
-                }
-
                 const pendingCalc = roomCalculations.find((c) => c.pendingReason !== null);
                 const multiDisplayPeriod =
                   roomCalculations.find((c) => !c.isPaidHoldNotice)?.displayPeriod || publishedPeriod;
+                const invIndex = parseInvoiceImageIndex(config[`INVOICE_IMAGES_${multiDisplayPeriod}`]);
+                const storedGroupImg = invIndex[`user:${lineUserId}`];
 
-                const multiRoomStudioBubbles = parseConfigToBubbles(
-                  config.LINE_BILL_MULTI_ROOM,
-                  DEFAULT_LINE_TEMPLATES.LINE_BILL_MULTI_ROOM.defaultBubbles
-                );
-                const multiRoomMessages = buildLineMessagesFromBubbles(multiRoomStudioBubbles, {
-                  room_count: String(roomCalculations.length),
-                  period: multiDisplayPeriod,
-                  condo_name: condoName,
-                  owner_name: consolidatedOwnerName,
-                  room_blocks: roomBlocks.join('\n\n'),
-                  total_all_rooms: consolidatedTotalAmount.toLocaleString('th-TH', {
-                    minimumFractionDigits: 2,
-                  }),
-                  due_date: dueDay,
-                  bank_name: config.BANK_NAME || 'กสิกรไทย',
-                  bank_account_no: config.BANK_ACCOUNT_NO || '-',
-                  bank_account_name: config.BANK_ACCOUNT_NAME || condoName,
-                  bank_info: bankInfoText,
-                });
+                if (storedGroupImg?.url && storedGroupImg.url.startsWith('https://')) {
+                  sentInvoiceImage = true;
+                  invoiceImageBubbles.push({
+                    type: 'image',
+                    originalContentUrl: storedGroupImg.url,
+                    previewImageUrl: storedGroupImg.url,
+                  });
+                  const billRoomLabels = roomCalculations
+                    .filter((c) => !c.isPaidHoldNotice)
+                    .map((c) => c.roomNoFormatted);
+                  renderedTexts.push(
+                    buildWebhookInvoiceCaption({
+                      roomLabels:
+                        billRoomLabels.length > 0
+                          ? billRoomLabels
+                          : roomCalculations.map((c) => c.roomNoFormatted),
+                      period: multiDisplayPeriod,
+                      liveTotal: consolidatedTotalAmount,
+                      storedTotal: storedGroupImg.total,
+                      dueDay,
+                      config,
+                      condoName,
+                      isConsolidated: true,
+                      ownerName: consolidatedOwnerName,
+                      pendingNote: pendingCalc?.pendingReason
+                        ? buildUnpaidPendingFootnote(pendingCalc.pendingReason, pendingCalc.pendingPeriod)
+                        : undefined,
+                    })
+                  );
+                } else {
+                  const roomBlocks: string[] = [];
 
-                let appendedFootnote = false;
-                for (const m of multiRoomMessages) {
-                  if (m.type === 'text' && m.text) {
-                    let textOut = m.text;
-                    if (!appendedFootnote && pendingCalc?.pendingReason) {
-                      textOut = `${textOut}\n\n${buildUnpaidPendingFootnote(
-                        pendingCalc.pendingReason,
-                        pendingCalc.pendingPeriod
-                      )}`;
-                      appendedFootnote = true;
+                  for (const calc of roomCalculations) {
+                    if (calc.isPaidHoldNotice) {
+                      roomBlocks.push(
+                        [
+                          `🏠 ห้อง / Room: ${calc.roomNoFormatted}`,
+                          `✅ ชำระรอบ ${calc.displayPeriod} เรียบร้อยแล้ว / Paid (รอบ ${calc.pendingPeriod} อยู่ระหว่างตรวจสอบมิเตอร์)`,
+                        ].join('\n')
+                      );
+                      continue;
                     }
-                    renderedTexts.push(textOut);
-                  } else {
-                    extraStudioMediaBubbles.push(m);
+                    const lines = [
+                      `🏠 ห้อง / Room: ${calc.roomNoFormatted}`,
+                      `• ค่าน้ำประปา / Water: ${Number(calc.waterOnlyAmt.replace(/,/g, '')).toLocaleString()} บ. (${calc.waterUnits} Units [${calc.prevMeter}➔${calc.currMeter}])`,
+                      `• ค่าบำบัดน้ำเสีย / Wastewater: ${Number(calc.wastewaterOnlyAmt.replace(/,/g, '')).toLocaleString()} บ.`,
+                      `• ค่าส่วนกลาง / Common Fee: ${Number(calc.commonFee.replace(/,/g, '')).toLocaleString()} บ.`,
+                    ];
+                    if (calc.extraItems) {
+                      calc.extraItems.trim().split('\n').forEach((l) => lines.push(l));
+                    }
+                    lines.push(`➔ รวมห้องนี้ / Subtotal: ${calc.totalDue} บ. (THB)`);
+                    roomBlocks.push(lines.join('\n'));
                   }
-                }
 
-                // If rule has Bubble 2 (e.g. late payment policy / terms), send it as the next balloon!
-                if (ruleBubblesRaw.length > 1) {
-                  for (let i = 1; i < ruleBubblesRaw.length; i++) {
-                    const b2 = renderSingleTemplate(ruleBubblesRaw[i], roomCalculations[0]);
-                    if (b2) renderedTexts.push(b2);
+                  const multiRoomStudioBubbles = parseConfigToBubbles(
+                    config.LINE_BILL_MULTI_ROOM,
+                    DEFAULT_LINE_TEMPLATES.LINE_BILL_MULTI_ROOM.defaultBubbles
+                  );
+                  const multiRoomMessages = buildLineMessagesFromBubbles(multiRoomStudioBubbles, {
+                    room_count: String(roomCalculations.length),
+                    period: multiDisplayPeriod,
+                    condo_name: condoName,
+                    owner_name: consolidatedOwnerName,
+                    room_blocks: roomBlocks.join('\n\n'),
+                    total_all_rooms: consolidatedTotalAmount.toLocaleString('th-TH', {
+                      minimumFractionDigits: 2,
+                    }),
+                    due_date: dueDay,
+                    bank_name: config.BANK_NAME || 'กสิกรไทย',
+                    bank_account_no: config.BANK_ACCOUNT_NO || '-',
+                    bank_account_name: config.BANK_ACCOUNT_NAME || condoName,
+                    bank_info: bankInfoText,
+                  });
+
+                  let appendedFootnote = false;
+                  for (const m of multiRoomMessages) {
+                    if (m.type === 'text' && m.text) {
+                      let textOut = m.text;
+                      if (!appendedFootnote && pendingCalc?.pendingReason) {
+                        textOut = `${textOut}\n\n${buildUnpaidPendingFootnote(
+                          pendingCalc.pendingReason,
+                          pendingCalc.pendingPeriod
+                        )}`;
+                        appendedFootnote = true;
+                      }
+                      renderedTexts.push(textOut);
+                    } else {
+                      extraStudioMediaBubbles.push(m);
+                    }
+                  }
+
+                  // If rule has Bubble 2 (e.g. late payment policy / terms), send it as the next balloon!
+                  if (ruleBubblesRaw.length > 1) {
+                    for (let i = 1; i < ruleBubblesRaw.length; i++) {
+                      const b2 = renderSingleTemplate(ruleBubblesRaw[i], roomCalculations[0]);
+                      if (b2) renderedTexts.push(b2);
+                    }
                   }
                 }
               }
@@ -1546,11 +1704,11 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
             }
           }
 
-          const replyBubbles: any[] = [];
+          const replyBubbles: any[] = [...invoiceImageBubbles];
 
           // 1. Meter dial photo(s) are attached ONLY if user explicitly asked for meter photo
-          // NOTE: Never attach meter photo when viewing bills ("ดูบิล" / "bill")
-          if (wantsMeterPhoto) {
+          // NOTE: Never duplicate meter photo when sending an A5 invoice image
+          if (wantsMeterPhoto && !sentInvoiceImage) {
             for (const pUrl of photoUrls) {
               if (pUrl && pUrl.startsWith('https://')) {
                 replyBubbles.push({

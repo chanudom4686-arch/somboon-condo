@@ -1,7 +1,7 @@
 'use client';
 
 // Main Application Page for Condo 674 Management System
-// Version 2.36 - Configurable Late Fee Cycle Settings (Due Day, Stop Day, Cycle Start Day, Cutoff Time) with Live Preview
+// Version 2.37 - Integrate A5 Invoice Image LINE Push Modal (Single & Consolidated Multi-Room)
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
@@ -38,6 +38,7 @@ import { BillEditModal } from '@/components/BillEditModal';
 import { MonthlyReportPrintModal } from '@/components/MonthlyReportPrintModal';
 import { MultiRoomPayModal } from '@/components/MultiRoomPayModal';
 import { BatchReceiptSendModal } from '@/components/BatchReceiptSendModal';
+import { BatchInvoiceSendModal } from '@/components/BatchInvoiceSendModal';
 import { LineSystemMessageEditor } from '@/components/LineSystemMessageEditor';
 import { BatchDeductionModal } from '@/components/BatchDeductionModal';
 import { ConsolidatedBillPreviewModal } from '@/components/ConsolidatedBillPreviewModal';
@@ -111,6 +112,13 @@ export default function AdminCondoApp() {
   const [copiedToast, setCopiedToast] = useState<string | null>(null);
   const [showMultiRoomPayModal, setShowMultiRoomPayModal] = useState(false);
   const [showBatchReceiptModal, setShowBatchReceiptModal] = useState(false);
+  const [showBatchInvoiceModal, setShowBatchInvoiceModal] = useState(false);
+  const [batchInvoicePreselectedRoomNos, setBatchInvoicePreselectedRoomNos] = useState<string[] | undefined>(undefined);
+
+  const openInvoiceLineModal = (roomNos?: string[]) => {
+    setBatchInvoicePreselectedRoomNos(roomNos && roomNos.length > 0 ? roomNos : undefined);
+    setShowBatchInvoiceModal(true);
+  };
   const [batchReceiptPreselectedRoomNos, setBatchReceiptPreselectedRoomNos] = useState<string[] | undefined>(undefined);
   const [batchReceiptFilterMode, setBatchReceiptFilterMode] = useState<'unsent' | 'all'>('unsent');
 
@@ -2385,6 +2393,13 @@ export default function AdminCondoApp() {
                     </button>
                     <button
                       type="button"
+                      onClick={() => openInvoiceLineModal()}
+                      className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      🖼️ ส่งบิลรูป A5 ทาง LINE
+                    </button>
+                    <button
+                      type="button"
                       disabled={isGeneratingQr}
                       onClick={() => handleOpenPrint('invoice', [])}
                       className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow text-xs flex items-center gap-1.5 cursor-pointer"
@@ -2638,11 +2653,11 @@ export default function AdminCondoApp() {
                     </button>
                     <button
                       type="button"
-                      disabled={selectedRooms.length === 0 || isPushingLine}
-                      onClick={() => handlePushLine(selectedRooms, 'bill')}
-                      className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl disabled:opacity-40"
+                      disabled={selectedRooms.length === 0}
+                      onClick={() => openInvoiceLineModal(selectedRooms)}
+                      className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl disabled:opacity-40 cursor-pointer"
                     >
-                      {isPushingLine ? 'กำลังส่ง...' : `📲 ส่งบิล LINE ที่เลือก (${selectedRooms.length})`}
+                      {`📲 ส่งบิลรูป A5 ทาง LINE (${selectedRooms.length})`}
                     </button>
                     <button
                       type="button"
@@ -2862,20 +2877,12 @@ export default function AdminCondoApp() {
                                     {linkedRooms.length > 0 && (
                                       <button
                                         type="button"
-                                        disabled={isPushingLine}
-                                        onClick={async () => {
-                                          const confirmMsg =
-                                            `ยืนยันส่งบิลรวม ${g.rooms.length} ห้องชุด ให้ "${g.owner_name}" ผ่าน LINE OA?\n` +
-                                            `• ยอดรวมสุทธิ: ${totalAmt.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท\n` +
-                                            `• ห้องที่ผูก LINE: ${linkedRooms.length} ห้อง`;
-                                          if (!window.confirm(confirmMsg)) return;
-                                          await handlePushLine(g.rooms.map((r) => r.room_no), 'bill');
-                                        }}
-                                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-40"
-                                        title="ส่งบิลรวมเข้า LINE OA ทันที"
+                                        onClick={() => openInvoiceLineModal(g.rooms.map((r) => r.room_no))}
+                                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors flex items-center gap-1 cursor-pointer"
+                                        title="เปิดหน้าต่างสร้างและส่งบิลรวมรูป A5 เข้า LINE OA"
                                       >
                                         <span>📲</span>
-                                        <span>ส่ง LINE</span>
+                                        <span>ส่งบิลรูป LINE</span>
                                       </button>
                                     )}
                                     <button
@@ -3250,9 +3257,8 @@ export default function AdminCondoApp() {
                                       {hasLine && (
                                         <button
                                           type="button"
-                                          disabled={isPushingLine}
-                                          onClick={() => handlePushLine([room.room_no], 'bill')}
-                                          className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px]"
+                                          onClick={() => openInvoiceLineModal([room.room_no])}
+                                          className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] cursor-pointer"
                                         >
                                           📲 ส่ง LINE
                                         </button>
@@ -6225,6 +6231,26 @@ export default function AdminCondoApp() {
         />
       )}
 
+      {/* MODAL: BATCH A5 INVOICE LINE PUSH */}
+      {showBatchInvoiceModal && (
+        <BatchInvoiceSendModal
+          rooms={rooms}
+          billMap={billMap}
+          logMap={logMap}
+          priorUnpaidMap={priorUnpaidMap}
+          config={config}
+          period={period}
+          preselectedRoomNos={batchInvoicePreselectedRoomNos}
+          onClose={() => {
+            setShowBatchInvoiceModal(false);
+            setBatchInvoicePreselectedRoomNos(undefined);
+          }}
+          onSuccess={() => {
+            fetchData(period);
+          }}
+        />
+      )}
+
       {/* MODAL: CONSOLIDATED MULTI-ROOM BILL PREVIEW & DIRECT LINE PUSH */}
       {consolidatedPreviewOwner && (
         <ConsolidatedBillPreviewModal
@@ -6237,8 +6263,8 @@ export default function AdminCondoApp() {
           config={config}
           onClose={() => setConsolidatedPreviewOwner(null)}
           onSendLine={async (roomNos) => {
-            await handlePushLine(roomNos, 'bill');
             setConsolidatedPreviewOwner(null);
+            openInvoiceLineModal(roomNos);
           }}
           onPrint={(roomNos) => {
             handleOpenPrint('invoice', roomNos);

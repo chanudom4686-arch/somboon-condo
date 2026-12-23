@@ -1,5 +1,5 @@
 // LINE OA Push Notification API for Single Room or Selected Batch of Rooms
-// Version 2.30 - Clear Separated Previous Arrears & Late Fee Breakdown Lines (Consistent With Printed Invoices)
+// Version 2.31 - Support mode: 'invoice_image' for A5 Invoice PNG + Short Copy-Friendly Caption Push
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
@@ -151,6 +151,88 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         success: true,
         message: `ส่งรูปใบเสร็จไปที่ LINE ห้อง ${formatRoomNo(targetRoomNo)} เรียบร้อยแล้ว`,
+      });
+    }
+
+    // ==========================================
+    // MODE 1B: Push A5 Invoice Image + Short Copy-Friendly Caption (Single or Consolidated Multi-Room)
+    // ==========================================
+    if (mode === 'invoice_image') {
+      const targetRoomNos: string[] = Array.isArray(roomNos) && roomNos.length > 0
+        ? roomNos
+        : roomNo
+        ? [roomNo]
+        : [];
+      const captionText: string = typeof body.captionText === 'string' ? body.captionText : '';
+      let targetLineUserId: string = typeof body.lineUserId === 'string' ? body.lineUserId.trim() : '';
+
+      if (!imageUrl || (targetRoomNos.length === 0 && !targetLineUserId)) {
+        return NextResponse.json(
+          { error: 'ข้อมูลไม่ครบถ้วน (ต้องการ imageUrl และ roomNos หรือ lineUserId)' },
+          { status: 400 }
+        );
+      }
+
+      if (!targetLineUserId && targetRoomNos.length > 0) {
+        const { data: roomRow } = await supabase
+          .from('rooms')
+          .select('line_user_id')
+          .eq('room_no', targetRoomNos[0])
+          .maybeSingle();
+        targetLineUserId = (roomRow?.line_user_id || '').trim();
+      }
+
+      if (!targetLineUserId) {
+        return NextResponse.json(
+          { error: 'ไม่พบ LINE User ID ของห้องที่เลือก' },
+          { status: 400 }
+        );
+      }
+
+      const lineMessages: Array<Record<string, string>> = [
+        {
+          type: 'image',
+          originalContentUrl: imageUrl,
+          previewImageUrl: imageUrl,
+        },
+      ];
+      if (captionText.trim()) {
+        lineMessages.push({
+          type: 'text',
+          text: captionText.trim(),
+        });
+      }
+
+      const lineRes = await fetch('https://api.line.me/v2/bot/message/push', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          to: targetLineUserId,
+          messages: lineMessages,
+        }),
+      });
+
+      if (!lineRes.ok) {
+        const errText = await lineRes.text();
+        return NextResponse.json({ error: `ส่ง LINE ไม่สำเร็จ: ${errText}` }, { status: 500 });
+      }
+
+      if (targetRoomNos.length > 0) {
+        const nowBkkStr = new Date().toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' });
+        await supabase
+          .from('meter_logs')
+          .update({ line_push_status: `ส่งบิลรูป A5 แล้ว (${nowBkkStr})` })
+          .eq('period', activePeriod)
+          .in('room_no', targetRoomNos);
+      }
+
+      return NextResponse.json({
+        success: true,
+        sentCount: targetRoomNos.length || 1,
+        message: 'ส่งรูปใบแจ้งหนี้ A5 เข้า LINE เรียบร้อยแล้ว',
       });
     }
 
