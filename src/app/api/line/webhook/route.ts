@@ -1,7 +1,7 @@
 // LINE OA Webhook Handler with Multi-Room Comma-Separated 3-Step Registration (e.g. "001,002"),
 // Multi-Room Bill/Receipt/Statement Support, Bilingual (TH/EN) Commands, Follow Event Welcome,
 // and Admin Working Hours (12.00 - 24.00) — Text-only (No meter photo sent to residents)
-// Version 2.27 - Studio-First Routing for Info Commands, Multi-Room Bill Studio Template, Partial Payment Replies & Enforced Signature Verification
+// Version 2.30 - 2-Layer LINE Bill Verification Guard (PUBLISHED_BILLING_PERIOD + per-room is_verified) with Paid/Unpaid Pending Notices & Statement Leak Protection
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
@@ -25,6 +25,33 @@ function verifySignature(body: string, channelSecret: string, signature: string 
   if (!signature || !channelSecret) return true;
   const hash = crypto.createHmac('sha256', channelSecret).update(body).digest('base64');
   return hash === signature;
+}
+
+function getPreviousPeriod(period: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec((period || '').trim());
+  if (!match) return period;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return period;
+  if (month === 1) return `${year - 1}-12`;
+  return `${year}-${String(month - 1).padStart(2, '0')}`;
+}
+
+function formatOrdinalEn(dayStr: string): string {
+  const num = parseInt(dayStr, 10);
+  if (Number.isNaN(num)) return dayStr;
+  const mod100 = num % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${num}th`;
+  switch (num % 10) {
+    case 1:
+      return `${num}st`;
+    case 2:
+      return `${num}nd`;
+    case 3:
+      return `${num}rd`;
+    default:
+      return `${num}th`;
+  }
 }
 
 async function replyLineMessage(replyToken: string, messages: any[], accessToken: string) {
@@ -200,6 +227,9 @@ export async function POST(req: NextRequest) {
     const accessToken = config.LINE_CHANNEL_ACCESS_TOKEN || process.env.LINE_CHANNEL_ACCESS_TOKEN || '';
     const condoName = config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์ (674)';
     const currentPeriod = config.CURRENT_BILLING_PERIOD || '2026-11';
+    const publishedPeriod = (config.PUBLISHED_BILLING_PERIOD || '').trim() || currentPeriod;
+    const billCycleStartDay = (config.BILL_CYCLE_START_DAY || '29').trim();
+    const hasPendingNewPeriod = publishedPeriod < currentPeriod;
     const dueDay = config.BILL_DUE_DAY || '5';
 
     if (channelSecret) {
@@ -1001,11 +1031,20 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
           }
 
           // Pre-fetch and calculate bill details for each target room
+          const isBillRule =
+            mode === 'system_bill' ||
+            (matchedRule.keyword || '').includes('บิล') ||
+            (matchedRule.keyword || '').toLowerCase().includes('bill');
+
           const targetRooms = linkedRoomsList.length > 0 ? linkedRoomsList : [null];
           const roomCalculations: Array<{
             targetRoom: any;
             roomNoFormatted: string;
             ownerName: string;
+            displayPeriod: string;
+            pendingReason: 'building_locked' | 'room_unverified' | null;
+            pendingPeriod: string;
+            isPaidHoldNotice: boolean;
             prevMeter: number;
             currMeter: number;
             waterUnits: number;
@@ -1031,6 +1070,10 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
           for (const targetRoom of targetRooms) {
             let roomNoFormatted = targetRoom ? formatRoomNo(targetRoom.room_no) : 'ยังไม่ผูกห้อง (Not Linked)';
             let ownerName = targetRoom ? targetRoom.owner_name || targetRoom.tenant_name || 'เจ้าของห้อง' : '-';
+            let displayPeriod = publishedPeriod;
+            let pendingReason: 'building_locked' | 'room_unverified' | null = null;
+            let pendingPeriod = currentPeriod;
+            let isPaidHoldNotice = false;
             let prevMeter = targetRoom ? Number(targetRoom.latest_meter) || 0 : 0;
             let currMeter = prevMeter;
             let waterUnits = 0;
@@ -1044,30 +1087,50 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
             let paymentStatus = '⏳ รอชำระ / Pending';
 
             if (targetRoom) {
-              const [{ data: logData }, { data: prevUnpaidLogs }] = await Promise.all([
-                supabase
-                  .from('meter_logs')
-                  .select('*')
-                  .eq('room_no', targetRoom.room_no)
-                  .eq('period', currentPeriod)
-                  .maybeSingle(),
-                supabase
-                  .from('meter_logs')
-                  .select('*')
-                  .eq('room_no', targetRoom.room_no)
-                  .lt('period', currentPeriod)
-                  .eq('is_paid', false)
-                  .order('period', { ascending: true }),
-              ]);
+              const { data: publishedLog } = await supabase
+                .from('meter_logs')
+                .select('*')
+                .eq('room_no', targetRoom.room_no)
+                .eq('period', publishedPeriod)
+                .maybeSingle();
 
-              if (logData?.meter_photo_url && logData.meter_photo_url.startsWith('https://')) {
-                photoUrls.push(logData.meter_photo_url);
+              let logData = publishedLog;
+              if (
+                isBillRule &&
+                publishedPeriod === currentPeriod &&
+                (!publishedLog || publishedLog.is_verified !== true)
+              ) {
+                // Layer 2: Building published, but this specific room is still unverified
+                pendingReason = 'room_unverified';
+                pendingPeriod = publishedPeriod;
+                displayPeriod = getPreviousPeriod(publishedPeriod);
+                const { data: prevPeriodLog } = await supabase
+                  .from('meter_logs')
+                  .select('*')
+                  .eq('room_no', targetRoom.room_no)
+                  .eq('period', displayPeriod)
+                  .maybeSingle();
+                logData = prevPeriodLog;
+              } else if (isBillRule && hasPendingNewPeriod) {
+                // Layer 1: Building-wide lock is active (new period not published yet)
+                pendingReason = 'building_locked';
+                pendingPeriod = currentPeriod;
+                displayPeriod = publishedPeriod;
+                logData = publishedLog;
               }
+
+              const { data: prevUnpaidLogs } = await supabase
+                .from('meter_logs')
+                .select('*')
+                .eq('room_no', targetRoom.room_no)
+                .lt('period', displayPeriod)
+                .eq('is_paid', false)
+                .order('period', { ascending: true });
 
               const { bill, lateFeeInfo } = calculateBillWithAutoLateFee(
                 targetRoom,
                 logData,
-                currentPeriod,
+                displayPeriod,
                 config,
                 nowDate
               );
@@ -1076,7 +1139,7 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
               const priorUnpaid = calculatePriorUnpaidArrears(
                 targetRoom,
                 prevUnpaidLogs || [],
-                currentPeriod,
+                displayPeriod,
                 config,
                 nowDate
               );
@@ -1101,6 +1164,20 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
               const grandRemainingDue = Number((paySummary.remainingAmount + prevUnpaidTotal).toFixed(2));
               const effectiveDisplayTotal =
                 paySummary.status === 'paid' && prevUnpaidTotal === 0 ? bill.total_amount : grandRemainingDue;
+
+              isPaidHoldNotice = Boolean(
+                isBillRule && pendingReason !== null && paySummary.status === 'paid' && prevUnpaidTotal === 0
+              );
+
+              // Guard meter photo against leaking unverified/unpublished photos
+              if (
+                !isPaidHoldNotice &&
+                logData?.meter_photo_url &&
+                logData.meter_photo_url.startsWith('https://') &&
+                (displayPeriod !== currentPeriod || logData.is_verified === true)
+              ) {
+                photoUrls.push(logData.meter_photo_url);
+              }
 
               const extraLines: string[] = [];
               if (bill.special_items_note && bill.special_items_note.includes('|')) {
@@ -1157,7 +1234,9 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
               extraItems = extraLines.length > 0 ? extraLines.join('\n') + '\n' : '';
               totalDue = effectiveDisplayTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 });
               totalDueNum = effectiveDisplayTotal;
-              consolidatedTotalAmount += effectiveDisplayTotal;
+              if (!isPaidHoldNotice) {
+                consolidatedTotalAmount += effectiveDisplayTotal;
+              }
 
               paymentStatus =
                 paySummary.status === 'paid'
@@ -1187,14 +1266,19 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
 
             let statement12mText = 'ยังไม่มีประวัติการชำระเงิน / No payment history yet';
             if (targetRoom && (mode === 'system_statement' || matchedRule.reply_text.includes('{statement_12m}'))) {
-              const { data: historyLogs } = await supabase
+              const { data: historyLogsRaw } = await supabase
                 .from('meter_logs')
                 .select('*')
                 .eq('room_no', targetRoom.room_no)
+                .lte('period', publishedPeriod)
                 .order('period', { ascending: false })
                 .limit(12);
 
-              if (historyLogs && historyLogs.length > 0) {
+              const historyLogs = (historyLogsRaw || []).filter(
+                (h: any) => !(h.period === currentPeriod && h.is_verified !== true)
+              );
+
+              if (historyLogs.length > 0) {
                 statement12mText = historyLogs
                   .map((h: any) => {
                     const paidDate = h.paid_timestamp
@@ -1217,6 +1301,10 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
               targetRoom,
               roomNoFormatted,
               ownerName,
+              displayPeriod,
+              pendingReason,
+              pendingPeriod,
+              isPaidHoldNotice,
               prevMeter,
               currMeter,
               waterUnits,
@@ -1232,10 +1320,42 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
             });
           }
 
-          const isBillRule =
-            mode === 'system_bill' ||
-            (matchedRule.keyword || '').includes('บิล') ||
-            (matchedRule.keyword || '').toLowerCase().includes('bill');
+          const buildPaidHoldMessage = (calc: (typeof roomCalculations)[0]) => {
+            if (calc.pendingReason === 'room_unverified') {
+              return [
+                `✅ ห้อง ${calc.roomNoFormatted} ชำระค่าใช้จ่ายรอบ ${calc.displayPeriod} เรียบร้อยแล้วค่ะ (ไม่มียอดค้างชำระ)`,
+                `⏳ บิลรอบใหม่ (${calc.pendingPeriod}) ของห้องท่านอยู่ระหว่างนิติบุคคลตรวจสอบมิเตอร์เพิ่มเติม กรุณารอเจ้าหน้าที่ยืนยันสักครู่นะคะ 🙏`,
+                `(สามารถพิมพ์ "ใบเสร็จ" เพื่อดูใบเสร็จรอบ ${calc.displayPeriod} ได้ค่ะ)`,
+                '',
+                `✅ Room ${calc.roomNoFormatted} has paid the ${calc.displayPeriod} bill in full (no balance due).`,
+                `⏳ Your new bill (${calc.pendingPeriod}) is currently under additional meter verification by the juristic office. Please wait for confirmation. 🙏`,
+              ].join('\n');
+            }
+            return [
+              `✅ ห้อง ${calc.roomNoFormatted} ชำระค่าใช้จ่ายรอบ ${calc.displayPeriod} เรียบร้อยแล้วค่ะ (ไม่มียอดค้างชำระ)`,
+              `⏳ บิลรอบใหม่ (${calc.pendingPeriod}) อยู่ระหว่างนิติบุคคลตรวจสอบความถูกต้องของมิเตอร์ จะเปิดแจ้งบิลอย่างเป็นทางการในวันที่ ${billCycleStartDay} นี้นะคะ 🙏`,
+              `(สามารถพิมพ์ "ใบเสร็จ" เพื่อดูใบเสร็จรอบ ${calc.displayPeriod} ได้ค่ะ)`,
+              '',
+              `✅ Room ${calc.roomNoFormatted} has paid the ${calc.displayPeriod} bill in full (no balance due).`,
+              `⏳ The new bill (${calc.pendingPeriod}) is under meter verification and will be officially issued on the ${formatOrdinalEn(billCycleStartDay)}. 🙏`,
+            ].join('\n');
+          };
+
+          const buildUnpaidPendingFootnote = (
+            pendingReason: 'building_locked' | 'room_unverified',
+            pendingPeriod: string
+          ) => {
+            if (pendingReason === 'room_unverified') {
+              return [
+                `📌 หมายเหตุ: บิลรอบใหม่ (${pendingPeriod}) ของห้องท่านอยู่ระหว่างตรวจสอบมิเตอร์เพิ่มเติม กรุณารอเจ้าหน้าที่ยืนยันสักครู่นะคะ`,
+                `(Note: Your new ${pendingPeriod} bill is under additional meter verification. Please wait for confirmation.)`,
+              ].join('\n');
+            }
+            return [
+              `📌 หมายเหตุ: บิลรอบใหม่ (${pendingPeriod}) อยู่ระหว่างนิติบุคคลตรวจสอบมิเตอร์ จะเปิดแจ้งอย่างเป็นทางการในวันที่ ${billCycleStartDay} นี้นะคะ`,
+              `(Note: The new ${pendingPeriod} bill is under meter verification and will be issued on the ${formatOrdinalEn(billCycleStartDay)}.)`,
+            ].join('\n');
+          };
 
           const renderSingleTemplate = (
             template: string,
@@ -1249,7 +1369,7 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
               .replace(/\{condo_name\}/g, condoName)
               .replace(/\{room_no\}/g, calc.roomNoFormatted)
               .replace(/\{owner_name\}/g, calc.ownerName)
-              .replace(/\{period\}/g, currentPeriod)
+              .replace(/\{period\}/g, calc.displayPeriod)
               .replace(/\{prev_meter\}/g, String(calc.prevMeter))
               .replace(/\{curr_meter\}/g, String(calc.currMeter))
               .replace(/\{water_units\}/g, String(calc.waterUnits))
@@ -1298,63 +1418,120 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
             });
           } else if (roomCalculations.length <= 1) {
             // Single room mode (or not registered yet)
-            // Send each bubble as its own separate message balloon! (No combining with join)
-            ruleBubblesRaw.forEach((b, idx) => {
-              const rendered = renderSingleTemplate(b, roomCalculations[0], idx === 0);
-              if (rendered) renderedTexts.push(rendered);
-            });
+            const singleCalc = roomCalculations[0];
+            if (isBillRule && singleCalc?.isPaidHoldNotice) {
+              renderedTexts.push(buildPaidHoldMessage(singleCalc));
+            } else {
+              // Send each bubble as its own separate message balloon! (No combining with join)
+              ruleBubblesRaw.forEach((b, idx) => {
+                let rendered = renderSingleTemplate(b, singleCalc, idx === 0);
+                if (idx === 0 && isBillRule && singleCalc?.pendingReason) {
+                  rendered = `${rendered}\n\n${buildUnpaidPendingFootnote(
+                    singleCalc.pendingReason,
+                    singleCalc.pendingPeriod
+                  )}`;
+                }
+                if (rendered) renderedTexts.push(rendered);
+              });
+            }
           } else {
             // Multiple linked rooms (e.g. 2 or more rooms)
-            if (mode === 'system_bill' || matchedRule.keyword.includes('บิล') || matchedRule.keyword.includes('bill')) {
-              const roomBlocks: string[] = [];
+            if (isBillRule) {
+              const allPaidHold = roomCalculations.every((c) => c.isPaidHoldNotice);
+              if (allPaidHold) {
+                const sample = roomCalculations[0];
+                const roomListLabel = roomCalculations.map((c) => c.roomNoFormatted).join(', ');
+                const statusLineTh =
+                  sample.pendingReason === 'room_unverified'
+                    ? `⏳ บิลรอบใหม่ (${sample.pendingPeriod}) ของห้องท่านอยู่ระหว่างนิติบุคคลตรวจสอบมิเตอร์เพิ่มเติม กรุณารอเจ้าหน้าที่ยืนยันสักครู่นะคะ 🙏`
+                    : `⏳ บิลรอบใหม่ (${sample.pendingPeriod}) อยู่ระหว่างนิติบุคคลตรวจสอบความถูกต้องของมิเตอร์ จะเปิดแจ้งบิลอย่างเป็นทางการในวันที่ ${billCycleStartDay} นี้นะคะ 🙏`;
+                const statusLineEn =
+                  sample.pendingReason === 'room_unverified'
+                    ? `⏳ Your new bills (${sample.pendingPeriod}) are under additional meter verification by the juristic office. Please wait for confirmation. 🙏`
+                    : `⏳ The new bills (${sample.pendingPeriod}) are under meter verification and will be officially issued on the ${formatOrdinalEn(billCycleStartDay)}. 🙏`;
+                renderedTexts.push(
+                  [
+                    `✅ ห้อง ${roomListLabel} ชำระค่าใช้จ่ายรอบ ${sample.displayPeriod} เรียบร้อยแล้วค่ะ (ไม่มียอดค้างชำระ)`,
+                    statusLineTh,
+                    `(สามารถพิมพ์ "ใบเสร็จ" เพื่อดูใบเสร็จรอบ ${sample.displayPeriod} ได้ค่ะ)`,
+                    '',
+                    `✅ Rooms ${roomListLabel} have paid the ${sample.displayPeriod} bills in full (no balance due).`,
+                    statusLineEn,
+                  ].join('\n')
+                );
+              } else {
+                const roomBlocks: string[] = [];
 
-              for (const calc of roomCalculations) {
-                const lines = [
-                  `🏠 ห้อง / Room: ${calc.roomNoFormatted}`,
-                  `• ค่าน้ำประปา / Water: ${Number(calc.waterOnlyAmt.replace(/,/g, '')).toLocaleString()} บ. (${calc.waterUnits} Units [${calc.prevMeter}➔${calc.currMeter}])`,
-                  `• ค่าบำบัดน้ำเสีย / Wastewater: ${Number(calc.wastewaterOnlyAmt.replace(/,/g, '')).toLocaleString()} บ.`,
-                  `• ค่าส่วนกลาง / Common Fee: ${Number(calc.commonFee.replace(/,/g, '')).toLocaleString()} บ.`,
-                ];
-                if (calc.extraItems) {
-                  calc.extraItems.trim().split('\n').forEach((l) => lines.push(l));
+                for (const calc of roomCalculations) {
+                  if (calc.isPaidHoldNotice) {
+                    roomBlocks.push(
+                      [
+                        `🏠 ห้อง / Room: ${calc.roomNoFormatted}`,
+                        `✅ ชำระรอบ ${calc.displayPeriod} เรียบร้อยแล้ว / Paid (รอบ ${calc.pendingPeriod} อยู่ระหว่างตรวจสอบมิเตอร์)`,
+                      ].join('\n')
+                    );
+                    continue;
+                  }
+                  const lines = [
+                    `🏠 ห้อง / Room: ${calc.roomNoFormatted}`,
+                    `• ค่าน้ำประปา / Water: ${Number(calc.waterOnlyAmt.replace(/,/g, '')).toLocaleString()} บ. (${calc.waterUnits} Units [${calc.prevMeter}➔${calc.currMeter}])`,
+                    `• ค่าบำบัดน้ำเสีย / Wastewater: ${Number(calc.wastewaterOnlyAmt.replace(/,/g, '')).toLocaleString()} บ.`,
+                    `• ค่าส่วนกลาง / Common Fee: ${Number(calc.commonFee.replace(/,/g, '')).toLocaleString()} บ.`,
+                  ];
+                  if (calc.extraItems) {
+                    calc.extraItems.trim().split('\n').forEach((l) => lines.push(l));
+                  }
+                  lines.push(`➔ รวมห้องนี้ / Subtotal: ${calc.totalDue} บ. (THB)`);
+                  roomBlocks.push(lines.join('\n'));
                 }
-                lines.push(`➔ รวมห้องนี้ / Subtotal: ${calc.totalDue} บ. (THB)`);
-                roomBlocks.push(lines.join('\n'));
-              }
 
-              const multiRoomStudioBubbles = parseConfigToBubbles(
-                config.LINE_BILL_MULTI_ROOM,
-                DEFAULT_LINE_TEMPLATES.LINE_BILL_MULTI_ROOM.defaultBubbles
-              );
-              const multiRoomMessages = buildLineMessagesFromBubbles(multiRoomStudioBubbles, {
-                room_count: String(roomCalculations.length),
-                period: currentPeriod,
-                condo_name: condoName,
-                owner_name: consolidatedOwnerName,
-                room_blocks: roomBlocks.join('\n\n'),
-                total_all_rooms: consolidatedTotalAmount.toLocaleString('th-TH', {
-                  minimumFractionDigits: 2,
-                }),
-                due_date: dueDay,
-                bank_name: config.BANK_NAME || 'กสิกรไทย',
-                bank_account_no: config.BANK_ACCOUNT_NO || '-',
-                bank_account_name: config.BANK_ACCOUNT_NAME || condoName,
-                bank_info: bankInfoText,
-              });
+                const pendingCalc = roomCalculations.find((c) => c.pendingReason !== null);
+                const multiDisplayPeriod =
+                  roomCalculations.find((c) => !c.isPaidHoldNotice)?.displayPeriod || publishedPeriod;
 
-              for (const m of multiRoomMessages) {
-                if (m.type === 'text' && m.text) {
-                  renderedTexts.push(m.text);
-                } else {
-                  extraStudioMediaBubbles.push(m);
+                const multiRoomStudioBubbles = parseConfigToBubbles(
+                  config.LINE_BILL_MULTI_ROOM,
+                  DEFAULT_LINE_TEMPLATES.LINE_BILL_MULTI_ROOM.defaultBubbles
+                );
+                const multiRoomMessages = buildLineMessagesFromBubbles(multiRoomStudioBubbles, {
+                  room_count: String(roomCalculations.length),
+                  period: multiDisplayPeriod,
+                  condo_name: condoName,
+                  owner_name: consolidatedOwnerName,
+                  room_blocks: roomBlocks.join('\n\n'),
+                  total_all_rooms: consolidatedTotalAmount.toLocaleString('th-TH', {
+                    minimumFractionDigits: 2,
+                  }),
+                  due_date: dueDay,
+                  bank_name: config.BANK_NAME || 'กสิกรไทย',
+                  bank_account_no: config.BANK_ACCOUNT_NO || '-',
+                  bank_account_name: config.BANK_ACCOUNT_NAME || condoName,
+                  bank_info: bankInfoText,
+                });
+
+                let appendedFootnote = false;
+                for (const m of multiRoomMessages) {
+                  if (m.type === 'text' && m.text) {
+                    let textOut = m.text;
+                    if (!appendedFootnote && pendingCalc?.pendingReason) {
+                      textOut = `${textOut}\n\n${buildUnpaidPendingFootnote(
+                        pendingCalc.pendingReason,
+                        pendingCalc.pendingPeriod
+                      )}`;
+                      appendedFootnote = true;
+                    }
+                    renderedTexts.push(textOut);
+                  } else {
+                    extraStudioMediaBubbles.push(m);
+                  }
                 }
-              }
 
-              // If rule has Bubble 2 (e.g. late payment policy / terms), send it as the next balloon!
-              if (ruleBubblesRaw.length > 1) {
-                for (let i = 1; i < ruleBubblesRaw.length; i++) {
-                  const b2 = renderSingleTemplate(ruleBubblesRaw[i], roomCalculations[0]);
-                  if (b2) renderedTexts.push(b2);
+                // If rule has Bubble 2 (e.g. late payment policy / terms), send it as the next balloon!
+                if (ruleBubblesRaw.length > 1) {
+                  for (let i = 1; i < ruleBubblesRaw.length; i++) {
+                    const b2 = renderSingleTemplate(ruleBubblesRaw[i], roomCalculations[0]);
+                    if (b2) renderedTexts.push(b2);
+                  }
                 }
               }
             } else {
@@ -1393,6 +1570,7 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                 .select('*')
                 .eq('room_no', r.room_no)
                 .eq('is_paid', true)
+                .lte('period', publishedPeriod)
                 .order('period', { ascending: false })
                 .limit(1)
                 .maybeSingle();

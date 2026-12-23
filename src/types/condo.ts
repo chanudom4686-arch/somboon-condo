@@ -1,5 +1,5 @@
 // Types for Condo 674 Management System
-// Version 2.29 - Remove legacy floor field from Room type and database
+// Version 2.30 - Add PUBLISHED_BILLING_PERIOD for 2-layer LINE bill verification guard
 
 export type RoomType = 'ห้องเล็ก' | 'ห้องใหญ่' | 'ห้องคู่ (600)' | 'ห้องคู่ (1000)' | 'ห้องคู่ (800)' | 'small' | 'large';
 export type RoomStatus = 'ปกติ' | 'ติดต่อไม่ได้' | 'ธนาคารยึด' | 'รอขาย' | 'normal' | 'uncontactable' | 'bank_seized' | 'pending_sale';
@@ -92,6 +92,7 @@ export interface CondoConfig {
   CONDO_NAME: string;
   ADMIN_PIN: string;
   CURRENT_BILLING_PERIOD: string;
+  PUBLISHED_BILLING_PERIOD?: string;
   BILL_DUE_DAY: string;
   WATER_RATE_PER_UNIT: string;
   WASTEWATER_RATE_PER_UNIT: string;

@@ -1,7 +1,7 @@
 'use client';
 
 // Main Application Page for Condo 674 Management System
-// Version 2.34 - Synced With Redesigned 4-per-A4 & 2-per-A4 (A5) Readable Invoice Layout
+// Version 2.35 - Add 1-Click LINE Bill Publish/Lock Guard Banner & Unverified-Room Push Warning
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
@@ -383,6 +383,17 @@ export default function AdminCondoApp() {
   const [isCurrentPeriodPastDue, setIsCurrentPeriodPastDue] = useState(false);
   const [nowDate, setNowDate] = useState<Date | null>(null);
   const [isSyncingLateFees, setIsSyncingLateFees] = useState(false);
+  const [isUpdatingPublishedPeriod, setIsUpdatingPublishedPeriod] = useState(false);
+
+  const getPreviousPeriod = (periodStr: string): string => {
+    const match = /^(\d{4})-(\d{2})$/.exec((periodStr || '').trim());
+    if (!match) return periodStr;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    if (month < 1 || month > 12) return periodStr;
+    if (month === 1) return `${year - 1}-12`;
+    return `${year}-${String(month - 1).padStart(2, '0')}`;
+  };
 
   useEffect(() => {
     setNowDate(new Date());
@@ -460,6 +471,12 @@ export default function AdminCondoApp() {
     () => rooms.filter((r) => !!logMap[r.room_no]?.is_verified).length,
     [rooms, logMap]
   );
+  const unverifiedRoomCount = useMemo(
+    () => rooms.filter((r) => !logMap[r.room_no]?.is_verified).length,
+    [rooms, logMap]
+  );
+  const publishedPeriod = (config.PUBLISHED_BILLING_PERIOD || '').trim() || config.CURRENT_BILLING_PERIOD || period;
+  const isCurrentPeriodPublished = publishedPeriod >= period;
   const anomalyCount = useMemo(
     () => rooms.filter((r) => isNumericAnomaly(r, logMap[r.room_no])).length,
     [rooms, logMap]
@@ -1109,6 +1126,66 @@ export default function AdminCondoApp() {
     }
   };
 
+  const handleTogglePublishedPeriod = async () => {
+    const prevPeriod = getPreviousPeriod(period);
+    if (!isCurrentPeriodPublished) {
+      const ok = window.confirm(
+        `📢 ยืนยันเปิดให้ลูกบ้านดูบิลรอบ ${period} ทาง LINE OA?\n\n` +
+          `• ห้องที่ตรวจยืนยันแล้ว: ${verifiedCount} / ${rooms.length} ห้อง (ลูกบ้านจะดูบิลได้ทันที)\n` +
+          `• ห้องที่ยังไม่ยืนยัน: ${unverifiedRoomCount} ห้อง (ระบบจะยังกั้นเฉพาะห้องเหล่านี้อัตโนมัติ)`
+      );
+      if (!ok) return;
+      setIsUpdatingPublishedPeriod(true);
+      try {
+        const { error } = await supabase
+          .from('condo_config')
+          .upsert(
+            {
+              key: 'PUBLISHED_BILLING_PERIOD',
+              value: period,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'key' }
+          );
+        if (error) throw error;
+        setConfig((prev) => ({ ...prev, PUBLISHED_BILLING_PERIOD: period }));
+        alert(
+          `✅ เปิดให้ลูกบ้านดูบิลรอบ ${period} ทาง LINE OA เรียบร้อยแล้ว!\n(ระบบยังกั้นห้องที่ยังไม่ยืนยันอีก ${unverifiedRoomCount} ห้องให้อัตโนมัติ)`
+        );
+      } catch (err: any) {
+        alert('เปิดปล่อยบิลทาง LINE ไม่สำเร็จ: ' + err.message);
+      } finally {
+        setIsUpdatingPublishedPeriod(false);
+      }
+    } else {
+      const ok = window.confirm(
+        `🔒 ยืนยันปิดการแสดงบิลรอบ ${period} ทาง LINE OA ชั่วคราว?\n\n` +
+          `ลูกบ้านที่พิมพ์ "ดูบิล" จะกลับไปเห็นรอบ ${prevPeriod} พร้อมข้อความแจ้งว่ารอบ ${period} อยู่ระหว่างตรวจสอบมิเตอร์`
+      );
+      if (!ok) return;
+      setIsUpdatingPublishedPeriod(true);
+      try {
+        const { error } = await supabase
+          .from('condo_config')
+          .upsert(
+            {
+              key: 'PUBLISHED_BILLING_PERIOD',
+              value: prevPeriod,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'key' }
+          );
+        if (error) throw error;
+        setConfig((prev) => ({ ...prev, PUBLISHED_BILLING_PERIOD: prevPeriod }));
+        alert(`🔒 ปิดบิลรอบ ${period} ทาง LINE OA แล้ว (ลูกบ้านจะเห็นเฉพาะรอบ ${prevPeriod})`);
+      } catch (err: any) {
+        alert('ปิดการแสดงบิลทาง LINE ไม่สำเร็จ: ' + err.message);
+      } finally {
+        setIsUpdatingPublishedPeriod(false);
+      }
+    }
+  };
+
   const handlePushLine = async (
     targetRoomNos: string[],
     mode: 'bill' | 'custom' = 'bill',
@@ -1117,6 +1194,24 @@ export default function AdminCondoApp() {
     if (targetRoomNos.length === 0) {
       alert('กรุณาเลือกห้องที่ต้องการส่ง LINE อย่างน้อย 1 ห้อง');
       return;
+    }
+
+    if (mode === 'bill') {
+      const unverifiedTargets = targetRoomNos.filter((rn) => !logMap[rn]?.is_verified);
+      if (unverifiedTargets.length > 0) {
+        const previewList = unverifiedTargets
+          .slice(0, 10)
+          .map((rn) => formatRoomNo(rn))
+          .join(', ');
+        const extraSuffix =
+          unverifiedTargets.length > 10 ? ` และอีก ${unverifiedTargets.length - 10} ห้อง` : '';
+        const ok = window.confirm(
+          `⚠️ พบห้องที่ยังไม่ได้ตรวจยืนยันมิเตอร์ ${unverifiedTargets.length} ห้อง:\n` +
+            `${previewList}${extraSuffix}\n\n` +
+            `คุณต้องการยืนยันส่งบิลรอบ ${period} ผ่าน LINE OA ทั้งที่ยังไม่ยืนยันหรือไม่?`
+        );
+        if (!ok) return;
+      }
     }
 
     setIsPushingLine(true);
@@ -1878,6 +1973,20 @@ export default function AdminCondoApp() {
                     >
                       ✓ กดยืนยันทั้งหมดที่จดแล้ว
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('billing')}
+                      className={`mt-1.5 block w-full text-left px-2 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+                        isCurrentPeriodPublished
+                          ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                          : 'bg-amber-100 text-amber-900 hover:bg-amber-200 border border-amber-300'
+                      }`}
+                      title="คลิกเพื่อไปควบคุมการเปิด/ปิดบิลทาง LINE OA ในแท็บออกบิล"
+                    >
+                      {isCurrentPeriodPublished
+                        ? `✅ LINE: เปิดบิลรอบ ${period} แล้ว`
+                        : `🔒 LINE: ยังปิดบิลรอบ ${period} (เห็น ${publishedPeriod})`}
+                    </button>
                   </div>
 
                   <div className="bg-white p-3.5 rounded-2xl border border-amber-200 bg-amber-50/40 shadow-xs flex flex-col justify-between">
@@ -2271,6 +2380,54 @@ export default function AdminCondoApp() {
                       {isGeneratingQr ? 'กำลังสร้าง QR...' : '🖨️ พิมพ์ใบแจ้งหนี้ 4 บิลต่อ 1 A4 (ทั้งหมด)'}
                     </button>
                   </div>
+                </div>
+
+                {/* 1-Click LINE Bill Publish / Lock Control Banner */}
+                <div
+                  className={`rounded-2xl p-4 border-2 flex flex-wrap items-center justify-between gap-3 ${
+                    isCurrentPeriodPublished
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                      : 'bg-amber-50 border-amber-300 text-amber-950'
+                  }`}
+                >
+                  <div>
+                    <div className="font-bold text-sm flex items-center gap-2">
+                      {isCurrentPeriodPublished ? (
+                        <span>✅ เปิดให้ลูกบ้านดูบิลรอบ {period} ทาง LINE OA แล้ว</span>
+                      ) : (
+                        <span>🔒 บิลรอบ {period} ยังปิดอยู่ทาง LINE OA</span>
+                      )}
+                    </div>
+                    <p className="text-xs mt-0.5 opacity-90">
+                      {isCurrentPeriodPublished ? (
+                        <>
+                          ตรวจยืนยันแล้ว <b>{verifiedCount} / {rooms.length}</b> ห้อง • ระบบกั้นอัตโนมัติสำหรับห้องที่ยังไม่ยืนยันอีก{' '}
+                          <b>{unverifiedRoomCount}</b> ห้อง
+                        </>
+                      ) : (
+                        <>
+                          ลูกบ้านที่พิมพ์ &quot;ดูบิล&quot; จะยังเห็นเฉพาะรอบ <b>{publishedPeriod}</b> • ตรวจยืนยันแล้ว{' '}
+                          <b>{verifiedCount} / {rooms.length}</b> ห้อง
+                        </>
+                      )}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isUpdatingPublishedPeriod}
+                    onClick={handleTogglePublishedPeriod}
+                    className={`px-4 py-2.5 rounded-xl font-bold text-xs shadow transition cursor-pointer disabled:opacity-50 ${
+                      isCurrentPeriodPublished
+                        ? 'bg-white hover:bg-amber-100 text-amber-900 border border-amber-400'
+                        : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    }`}
+                  >
+                    {isUpdatingPublishedPeriod
+                      ? '⏳ กำลังบันทึก...'
+                      : isCurrentPeriodPublished
+                      ? `🔒 ปิดชั่วคราว (กลับไปแสดงรอบ ${getPreviousPeriod(period)})`
+                      : `📢 เปิดให้ลูกบ้านดูบิลรอบ ${period} ทาง LINE`}
+                  </button>
                 </div>
 
                 {/* Pre-Billing Readiness Alert Banner */}
