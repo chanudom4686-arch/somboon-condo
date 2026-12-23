@@ -1,5 +1,5 @@
 // Billing calculation and formatting utilities
-// Version 2.30 - Auto Late Fee (09:00 AM Bangkok, Single 50/Paired 100 THB/day + 2% Compound), Manual Locks & Unified Calculation
+// Version 2.31 - Option B Late Fee Logic (11-28 / 17-day cap, 2026-12 18-day rule, 2% compound on balance+dailyFee-paid, Feb clamping & cutoffTime)
 
 import { Room, MeterLog, CondoConfig, BillCalculationResult } from '../types/condo';
 
@@ -74,23 +74,80 @@ export function setLateFeeManualLockValue(
   return JSON.stringify(locks);
 }
 
-// Calculate recommended late fee based on rule:
-// 1. Starts on (dueDay + 1) at 09:00 Asia/Bangkok (UTC+7 = 02:00 UTC), adding dailyRate every 09:00 AM.
-//    Single room: 50 THB/day; Paired room: 100 THB/day (2 * 50 THB).
-// 2. Rollover unpaid past 5th of next periods: +2% compound interest on balance + daily fee.
+export function clampDayOfMonth(year: number, month1To12: number, day: number): number {
+  const daysInMonth = new Date(Date.UTC(year, month1To12, 0)).getUTCDate();
+  return Math.max(1, Math.min(Math.floor(day), daysInMonth));
+}
+
+export function parseCutoffTime(raw?: string | null): { hours: number; minutes: number; formatted: string } {
+  const match = /^(\d{1,2}):(\d{2})$/.exec((raw || '').trim());
+  if (!match) return { hours: 9, minutes: 0, formatted: '09:00' };
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (Number.isNaN(hours) || Number.isNaN(minutes) || hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
+    return { hours: 9, minutes: 0, formatted: '09:00' };
+  }
+  return {
+    hours,
+    minutes,
+    formatted: `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`,
+  };
+}
+
+export function bkkToUtcEpochMs(year: number, month1To12: number, day: number, hours: number, minutes: number): number {
+  const clampedDay = clampDayOfMonth(year, month1To12, day);
+  return Date.UTC(year, month1To12 - 1, clampedDay, hours - 7, minutes, 0);
+}
+
+export function getPeriodLateFeeSchedule(period: string, config: Partial<CondoConfig>) {
+  const configuredDueDay = Math.max(1, Math.min(28, Number(config.BILL_DUE_DAY) || 10));
+  const configuredStopDay = Math.max(2, Math.min(31, Number(config.LATE_FEE_STOP_DAY) || 28));
+  const configuredCycleStartDay = Math.max(1, Math.min(31, Number(config.BILL_CYCLE_START_DAY) || 29));
+  const cutoff = parseCutoffTime(config.LATE_FEE_CUTOFF_TIME);
+
+  if ((period || '').trim() === '2026-12') {
+    return {
+      dueDay: 5,
+      stopDay: 24,
+      cycleStartDay: 25,
+      rolloverDueDay: configuredDueDay,
+      cutoffHours: 9,
+      cutoffMinutes: 0,
+      cutoffFormatted: '09:00',
+      isLegacyDec2026: true,
+    };
+  }
+
+  return {
+    dueDay: configuredDueDay,
+    stopDay: configuredStopDay,
+    cycleStartDay: configuredCycleStartDay,
+    rolloverDueDay: configuredDueDay,
+    cutoffHours: cutoff.hours,
+    cutoffMinutes: cutoff.minutes,
+    cutoffFormatted: cutoff.formatted,
+    isLegacyDec2026: false,
+  };
+}
+
+// Calculate recommended late fee based on Option B rule:
+// - 2026-12 transition period: starts Dec 6 at 09:00 BKK, stops Dec 24 at 09:00 BKK (18 days cap: 900 / 1,800 THB).
+// - 2027-01+ standard rule: starts (dueDay + 1) at cutoffTime BKK, stops stopDay at cutoffTime BKK (e.g. 11–28 = 17 days cap: 850 / 1,700 THB).
+// - Rollover unpaid past rolloverDueDay of next periods: +2% compound interest on (baseAmount + dailyFeeTotal + outstanding - paidAmount).
 export function calculateSuggestedLateFee(
   room: Room,
   period: string, // e.g. "2026-11"
   config: Partial<CondoConfig>,
   baseAmount = 0,
-  targetDate?: Date
+  targetDate?: Date,
+  paidAmount = 0
 ): SuggestedLateFeeResult {
   const paired = isPairedRoom(room);
   const dailyRate = paired ? 100 : 50;
-  const monthlyRate = 0.02; // 2% compound per rollover period past 5th
+  const monthlyRate = 0.02; // 2% compound per rollover period past rolloverDueDay
 
   try {
-    const dueDay = Number(config.BILL_DUE_DAY) || 5;
+    const schedule = getPeriodLateFeeSchedule(period, config);
 
     const [pYearStr, pMonthStr] = (period || '').split('-');
     const pYear = parseInt(pYearStr, 10);
@@ -108,15 +165,23 @@ export function calculateSuggestedLateFee(
       };
     }
 
-    // 09:00 Asia/Bangkok (UTC+7) on (dueDay + 1) == 02:00 UTC
-    const firstPenaltyEpochMs = Date.UTC(pYear, pMonth - 1, dueDay + 1, 2, 0, 0);
+    const startDay = schedule.dueDay + 1;
+    const clampedStartDay = clampDayOfMonth(pYear, pMonth, startDay);
+    const clampedStopDay = clampDayOfMonth(pYear, pMonth, schedule.stopDay);
+    const maxDailyDays = Math.max(1, clampedStopDay - clampedStartDay);
+
+    const firstPenaltyEpochMs = bkkToUtcEpochMs(
+      pYear,
+      pMonth,
+      startDay,
+      schedule.cutoffHours,
+      schedule.cutoffMinutes
+    );
     const nowMs = (targetDate || new Date()).getTime();
 
     if (nowMs < firstPenaltyEpochMs) {
-      const startCutoff = new Date(firstPenaltyEpochMs);
-      const startDay = String(startCutoff.getUTCDate()).padStart(2, '0');
-      const startMonth = String(startCutoff.getUTCMonth() + 1).padStart(2, '0');
-      const startYear = startCutoff.getUTCFullYear();
+      const startDayStr = String(clampedStartDay).padStart(2, '0');
+      const startMonthStr = String(pMonth).padStart(2, '0');
       return {
         daysLate: 0,
         dailyRate,
@@ -125,24 +190,27 @@ export function calculateSuggestedLateFee(
         rolloverInterestRate: monthlyRate,
         rolloverInterestFee: 0,
         totalSuggestedLateFee: 0,
-        formulaExplanation: `ยังไม่พ้นกำหนดชำระ (เริ่มคิดค่าปรับวันที่ ${startDay}/${startMonth}/${startYear} เวลา 09:00 น.)`,
+        formulaExplanation: `ยังไม่พ้นกำหนดชำระ (เริ่มคิดค่าปรับวันที่ ${startDayStr}/${startMonthStr}/${pYear} เวลา ${schedule.cutoffFormatted} น.)`,
       };
     }
 
-    const daysLate = Math.floor((nowMs - firstPenaltyEpochMs) / (1000 * 60 * 60 * 24)) + 1;
+    const rawDaysLate = Math.floor((nowMs - firstPenaltyEpochMs) / (1000 * 60 * 60 * 24)) + 1;
+    const daysLate = Math.min(maxDailyDays, Math.max(0, rawDaysLate));
     const dailyFeeTotal = daysLate * dailyRate;
 
-    // Shift by -2 hours so 09:00 BKK (02:00 UTC) aligns with 00:00 UTC for calendar rollover month comparison
-    const shifted = new Date(nowMs - 2 * 60 * 60 * 1000);
+    // Shift so cutoffTime BKK aligns with 00:00 UTC for calendar rollover month comparison
+    const cutoffShiftMinutes = (schedule.cutoffHours - 7) * 60 + schedule.cutoffMinutes;
+    const shifted = new Date(nowMs - cutoffShiftMinutes * 60 * 1000);
     const cYear = shifted.getUTCFullYear();
     const cMonth = shifted.getUTCMonth() + 1;
     const cDay = shifted.getUTCDate();
 
     const monthDiff = (cYear - pYear) * 12 + (cMonth - pMonth);
-    const rolloverMonths = monthDiff > 0 ? (cDay > dueDay ? monthDiff : Math.max(0, monthDiff - 1)) : 0;
+    const rolloverMonths = monthDiff > 0 ? (cDay > schedule.rolloverDueDay ? monthDiff : Math.max(0, monthDiff - 1)) : 0;
 
     let rolloverInterestFee = 0;
-    const principal = Math.max(0, baseAmount + (Number(room.outstanding_balance) || 0));
+    const safePaid = Math.max(0, Number(paidAmount) || 0);
+    const principal = Math.max(0, baseAmount + dailyFeeTotal + (Number(room.outstanding_balance) || 0) - safePaid);
     if (rolloverMonths > 0 && principal > 0) {
       const compoundFactor = Math.pow(1 + monthlyRate, rolloverMonths) - 1;
       rolloverInterestFee = Math.round(principal * compoundFactor * 100) / 100;
@@ -150,7 +218,7 @@ export function calculateSuggestedLateFee(
 
     const totalSuggestedLateFee = Math.round(dailyFeeTotal + rolloverInterestFee);
 
-    let formulaExplanation = `เกินกำหนด ${daysLate} วัน × ${dailyRate} บ.${paired ? ' (ห้องคู่)' : ''} = ${dailyFeeTotal.toLocaleString()} บ.`;
+    let formulaExplanation = `เกินกำหนด ${daysLate} วัน × ${dailyRate} บ.${paired ? ' (ห้องคู่)' : ''}${rawDaysLate > maxDailyDays ? ` (หยุดสูงสุด ${maxDailyDays} วัน)` : ''} = ${dailyFeeTotal.toLocaleString()} บ.`;
     if (rolloverMonths > 0 && rolloverInterestFee > 0) {
       formulaExplanation += ` + ดอกเบี้ยค้างยกยอด ${rolloverMonths} รอบ (2% ทบต้น) = +${rolloverInterestFee.toLocaleString()} บ.`;
     }
@@ -199,13 +267,15 @@ export function resolveEffectiveLateFee(
     return { lateFee: storedLateFee, isAutoApplied: false, isManualLocked, suggested: null };
   }
 
+  const paidAmt = getLogPaidAmount(log);
+
   if (isManualLocked) {
     return {
       lateFee: storedLateFee,
       isAutoApplied: false,
       isManualLocked: true,
       suggested: nowDate
-        ? calculateSuggestedLateFee(room, period, config, baseAmountExcludingOutstanding, nowDate)
+        ? calculateSuggestedLateFee(room, period, config, baseAmountExcludingOutstanding, nowDate, paidAmt)
         : null,
     };
   }
@@ -214,7 +284,7 @@ export function resolveEffectiveLateFee(
     return { lateFee: storedLateFee, isAutoApplied: false, isManualLocked: false, suggested: null };
   }
 
-  const suggested = calculateSuggestedLateFee(room, period, config, baseAmountExcludingOutstanding, nowDate);
+  const suggested = calculateSuggestedLateFee(room, period, config, baseAmountExcludingOutstanding, nowDate, paidAmt);
   return {
     lateFee: suggested.totalSuggestedLateFee,
     isAutoApplied: suggested.totalSuggestedLateFee > 0,
@@ -350,25 +420,24 @@ export function generateReceiptNo(invoiceNo: string, index = 1): string {
   return `${invoiceNo}-R${index}`;
 }
 
-// Check if current date in Asia/Bangkok is past the due day (default 5th) of the billing period
-export function isPeriodPastDue(period: string, dueDay = 5): boolean {
+// Check if current date/time in Asia/Bangkok is past the due day & cutoff time of the billing period
+export function isPeriodPastDue(
+  period: string,
+  dueDay = 10,
+  cutoffTime = '09:00',
+  targetDate?: Date
+): boolean {
   try {
     const [pYearStr, pMonthStr] = (period || '').split('-');
     const pYear = parseInt(pYearStr, 10);
     const pMonth = parseInt(pMonthStr, 10);
     if (!pYear || !pMonth) return false;
 
-    const nowBkkStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }); // YYYY-MM-DD
-    const [cYearStr, cMonthStr, cDayStr] = nowBkkStr.split('-');
-    const cYear = parseInt(cYearStr, 10);
-    const cMonth = parseInt(cMonthStr, 10);
-    const cDay = parseInt(cDayStr, 10);
-
-    if (cYear > pYear) return true;
-    if (cYear < pYear) return false;
-    if (cMonth > pMonth) return true;
-    if (cMonth < pMonth) return false;
-    return cDay > dueDay;
+    const isLegacyDec2026 = (period || '').trim() === '2026-12';
+    const effectiveDueDay = isLegacyDec2026 ? 5 : Math.max(1, Math.min(28, Number(dueDay) || 10));
+    const cutoff = isLegacyDec2026 ? { hours: 9, minutes: 0 } : parseCutoffTime(cutoffTime);
+    const firstPenaltyEpochMs = bkkToUtcEpochMs(pYear, pMonth, effectiveDueDay + 1, cutoff.hours, cutoff.minutes);
+    return (targetDate || new Date()).getTime() >= firstPenaltyEpochMs;
   } catch {
     return false;
   }

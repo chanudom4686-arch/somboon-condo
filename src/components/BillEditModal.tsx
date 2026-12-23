@@ -1,7 +1,7 @@
 'use client';
 
 // Per-Room Bill Customization Modal with Dynamic Multi-Item Add/Delete List
-// Version 1.5 - Shows itemized list (Water 35 THB, Wastewater 5 THB, Common Fee, and unlimited add/delete custom items/discounts)
+// Version 1.6 - Pass paidAmount into suggested late fee & show dynamic cutoff time
 
 import React, { useState } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
@@ -11,6 +11,7 @@ import {
   calculateBill,
   calculateSuggestedLateFee,
   calculateBillWithAutoLateFee,
+  getLogPaidAmount,
   isLateFeeManuallyLocked,
   setLateFeeManualLockValue,
   isNormalRoomStatus,
@@ -173,7 +174,9 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
     room,
     period,
     config,
-    previewBill.total_amount - lateFee
+    previewBill.total_amount - lateFee,
+    undefined,
+    getLogPaidAmount(meterLog)
   );
 
   // Add a line item to the list
@@ -776,7 +779,7 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
                     </span>
                   ) : (
                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">
-                      🤖 ค่าปรับอัตโนมัติ (09:00 น.)
+                      🤖 ค่าปรับอัตโนมัติ ({config.LATE_FEE_CUTOFF_TIME || '09:00'} น.)
                     </span>
                   )}
                 </div>

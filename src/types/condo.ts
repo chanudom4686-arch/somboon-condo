@@ -1,5 +1,5 @@
 // Types for Condo 674 Management System
-// Version 2.30 - Add PUBLISHED_BILLING_PERIOD for 2-layer LINE bill verification guard
+// Version 2.31 - Add LATE_FEE_STOP_DAY, BILL_CYCLE_START_DAY, LATE_FEE_CUTOFF_TIME to CondoConfig
 
 export type RoomType = 'ห้องเล็ก' | 'ห้องใหญ่' | 'ห้องคู่ (600)' | 'ห้องคู่ (1000)' | 'ห้องคู่ (800)' | 'small' | 'large';
 export type RoomStatus = 'ปกติ' | 'ติดต่อไม่ได้' | 'ธนาคารยึด' | 'รอขาย' | 'normal' | 'uncontactable' | 'bank_seized' | 'pending_sale';
@@ -94,6 +94,9 @@ export interface CondoConfig {
   CURRENT_BILLING_PERIOD: string;
   PUBLISHED_BILLING_PERIOD?: string;
   BILL_DUE_DAY: string;
+  LATE_FEE_STOP_DAY?: string;
+  BILL_CYCLE_START_DAY?: string;
+  LATE_FEE_CUTOFF_TIME?: string;
   WATER_RATE_PER_UNIT: string;
   WASTEWATER_RATE_PER_UNIT: string;
   COMMON_FEE_BIG: string;

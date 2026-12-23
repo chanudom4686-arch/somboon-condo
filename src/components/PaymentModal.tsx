@@ -1,7 +1,7 @@
 'use client';
 
 // Payment Recording Modal & Automatic Receipt Launcher with LINE Receipt Image Push
-// Version 2.7 - Partial payment tracking, sequential receipts, and remaining balance display
+// Version 2.8 - Cutoff-time-aware past due check & paidAmount-aware 2% compound suggested late fee
 
 import React, { useState, useRef } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
@@ -44,8 +44,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const supabase = createClient();
   const receiptRef = useRef<HTMLDivElement>(null);
 
-  const dueDay = Number(config.BILL_DUE_DAY) || 5;
-  const autoPastDue = isPeriodPastDue(period, dueDay);
+  const dueDay = Number(config.BILL_DUE_DAY) || 10;
+  const autoPastDue = isPeriodPastDue(period, dueDay, config.LATE_FEE_CUTOFF_TIME || '09:00');
 
   const prevM = meterLog ? Number(meterLog.prev_meter) : Number(room.latest_meter) || 0;
   const currM = meterLog ? Number(meterLog.curr_meter) : prevM;
@@ -89,7 +89,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     room,
     period,
     config,
-    totalDue - currentLateFee
+    totalDue - currentLateFee,
+    undefined,
+    alreadyPaid
   );
 
   const [amountStr, setAmountStr] = useState<string>(String(remainingDue > 0 ? remainingDue : totalDue));

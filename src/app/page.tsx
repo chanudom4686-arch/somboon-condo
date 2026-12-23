@@ -1,7 +1,7 @@
 'use client';
 
 // Main Application Page for Condo 674 Management System
-// Version 2.35 - Add 1-Click LINE Bill Publish/Lock Guard Banner & Unverified-Room Push Warning
+// Version 2.36 - Configurable Late Fee Cycle Settings (Due Day, Stop Day, Cycle Start Day, Cutoff Time) with Live Preview
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
@@ -172,7 +172,10 @@ export default function AdminCondoApp() {
   const [bankName, setBankName] = useState('ธนาคารกสิกรไทย');
   const [bankAccNo, setBankAccNo] = useState('');
   const [bankAccName, setBankAccName] = useState('');
-  const [dueDay, setDueDay] = useState('5');
+  const [dueDay, setDueDay] = useState('10');
+  const [lateFeeStopDay, setLateFeeStopDay] = useState('28');
+  const [billCycleStartDay, setBillCycleStartDay] = useState('29');
+  const [lateFeeCutoffTime, setLateFeeCutoffTime] = useState('09:00');
   const [lineSecret, setLineSecret] = useState('');
   const [lineAccessToken, setLineAccessToken] = useState('');
   const [receiptFooterText, setReceiptFooterText] = useState('ออกแบบใบเสร็จรับเงิน ออกโดย วชิรดา');
@@ -214,7 +217,10 @@ export default function AdminCondoApp() {
         setBankName(configMap.BANK_NAME || 'ธนาคารกสิกรไทย');
         setBankAccNo(configMap.BANK_ACCOUNT_NO || '');
         setBankAccName(configMap.BANK_ACCOUNT_NAME || '');
-        setDueDay(configMap.BILL_DUE_DAY || '5');
+        setDueDay(configMap.BILL_DUE_DAY || '10');
+        setLateFeeStopDay(configMap.LATE_FEE_STOP_DAY || '28');
+        setBillCycleStartDay(configMap.BILL_CYCLE_START_DAY || '29');
+        setLateFeeCutoffTime(configMap.LATE_FEE_CUTOFF_TIME || '09:00');
         setLineSecret(configMap.LINE_CHANNEL_SECRET || '');
         setLineAccessToken(configMap.LINE_CHANNEL_ACCESS_TOKEN || '');
         setReceiptFooterText(configMap.RECEIPT_FOOTER_TEXT || 'ออกแบบใบเสร็จรับเงิน ออกโดย วชิรดา');
@@ -397,13 +403,13 @@ export default function AdminCondoApp() {
 
   useEffect(() => {
     setNowDate(new Date());
-    setIsCurrentPeriodPastDue(isPeriodPastDue(period, Number(dueDay) || 5));
+    setIsCurrentPeriodPastDue(isPeriodPastDue(period, Number(dueDay) || 10, lateFeeCutoffTime));
     const timer = setInterval(() => {
       setNowDate(new Date());
-      setIsCurrentPeriodPastDue(isPeriodPastDue(period, Number(dueDay) || 5));
+      setIsCurrentPeriodPastDue(isPeriodPastDue(period, Number(dueDay) || 10, lateFeeCutoffTime));
     }, 60000);
     return () => clearInterval(timer);
-  }, [period, dueDay]);
+  }, [period, dueDay, lateFeeCutoffTime]);
 
   // Determine if a room is Overdue (ค้างชำระ):
   // True if unpaid AND (past the 5th of the month OR manually marked as overdue)
@@ -1677,6 +1683,9 @@ export default function AdminCondoApp() {
         { key: 'BANK_QR_IMAGE_URL', value: bankQrImageUrl },
         { key: 'BANK_QR_NOTE', value: bankQrNote },
         { key: 'BILL_DUE_DAY', value: dueDay },
+        { key: 'LATE_FEE_STOP_DAY', value: lateFeeStopDay },
+        { key: 'BILL_CYCLE_START_DAY', value: billCycleStartDay },
+        { key: 'LATE_FEE_CUTOFF_TIME', value: lateFeeCutoffTime },
         { key: 'CURRENT_BILLING_PERIOD', value: staffActivePeriod },
         { key: 'LINE_CHANNEL_SECRET', value: lineSecret },
         { key: 'LINE_CHANNEL_ACCESS_TOKEN', value: lineAccessToken },
@@ -1706,6 +1715,9 @@ export default function AdminCondoApp() {
         BANK_QR_IMAGE_URL: bankQrImageUrl,
         BANK_QR_NOTE: bankQrNote,
         BILL_DUE_DAY: dueDay,
+        LATE_FEE_STOP_DAY: lateFeeStopDay,
+        BILL_CYCLE_START_DAY: billCycleStartDay,
+        LATE_FEE_CUTOFF_TIME: lateFeeCutoffTime,
         CURRENT_BILLING_PERIOD: staffActivePeriod,
         LINE_CHANNEL_SECRET: lineSecret,
         LINE_CHANNEL_ACCESS_TOKEN: lineAccessToken,
@@ -2367,7 +2379,7 @@ export default function AdminCondoApp() {
                       disabled={isSyncingLateFees}
                       onClick={handleSyncLateFees}
                       className="px-3.5 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold rounded-xl shadow text-xs flex items-center gap-1.5 cursor-pointer"
-                      title="คำนวณและอัปเดตค่าปรับอัตโนมัติ (วันละ 50 บ./ห้องคู่ 100 บ. ตั้งแต่ 09:00 น. วันที่ 6) ลงฐานข้อมูลทันที"
+                      title={`คำนวณและอัปเดตค่าปรับอัตโนมัติ (วันละ 50 บ./ห้องคู่ 100 บ. ตั้งแต่เวลา ${lateFeeCutoffTime} น. วันที่ ${(Number(dueDay) || 10) + 1} หยุดวันที่ ${lateFeeStopDay}) ลงฐานข้อมูลทันที`}
                     >
                       {isSyncingLateFees ? '⏳ กำลังซิงค์...' : '⏱️ อัปเดตค่าปรับอัตโนมัติลงระบบ'}
                     </button>
@@ -5550,19 +5562,81 @@ export default function AdminCondoApp() {
                 </div>
 
                 <div className="border-t pt-3 space-y-3">
-                  <div>
-                    <label className="text-slate-700 font-bold block mb-1">วันที่ครบกำหนดชำระของทุกเดือน (เลยวันนี้จะตีเป็นค้างชำระอัตโนมัติ)</label>
-                    <select
-                      value={dueDay}
-                      onChange={(e) => setDueDay(e.target.value)}
-                      className="w-full border rounded-lg p-2 font-bold bg-white"
-                    >
-                      {Array.from({ length: 28 }, (_, i) => String(i + 1)).map((d) => (
-                        <option key={d} value={d}>
-                          วันที่ {d} ของทุกเดือน
-                        </option>
-                      ))}
-                    </select>
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+                    <div className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
+                      <span>⏱️ กติการอบบิลและการคิดค่าปรับอัตโนมัติ (แบบ B)</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                      <div>
+                        <label className="text-slate-700 font-bold block mb-1">1. วันครบกำหนดชำระ (`BILL_DUE_DAY`)</label>
+                        <select
+                          value={dueDay}
+                          onChange={(e) => setDueDay(e.target.value)}
+                          className="w-full border rounded-lg p-2 font-bold bg-white"
+                        >
+                          {Array.from({ length: 28 }, (_, i) => String(i + 1)).map((d) => (
+                            <option key={d} value={d}>
+                              วันที่ {d} ของเดือน
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-slate-700 font-bold block mb-1">2. วันหยุดค่าปรับรายวัน (`LATE_FEE_STOP_DAY`)</label>
+                        <select
+                          value={lateFeeStopDay}
+                          onChange={(e) => setLateFeeStopDay(e.target.value)}
+                          className="w-full border rounded-lg p-2 font-bold bg-white"
+                        >
+                          {Array.from({ length: 30 }, (_, i) => String(i + 2)).map((d) => (
+                            <option key={d} value={d}>
+                              วันที่ {d} ของเดือน
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-slate-700 font-bold block mb-1">3. วันออกบิล/เริ่มรอบใหม่ (`BILL_CYCLE_START_DAY`)</label>
+                        <select
+                          value={billCycleStartDay}
+                          onChange={(e) => setBillCycleStartDay(e.target.value)}
+                          className="w-full border rounded-lg p-2 font-bold bg-white"
+                        >
+                          {Array.from({ length: 31 }, (_, i) => String(i + 1)).map((d) => (
+                            <option key={d} value={d}>
+                              วันที่ {d} ของเดือน
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-slate-700 font-bold block mb-1">4. เวลาเปิด-ปิดรอบ (เวลาไทย)</label>
+                        <input
+                          type="time"
+                          value={lateFeeCutoffTime}
+                          onChange={(e) => setLateFeeCutoffTime(e.target.value || '09:00')}
+                          className="w-full border rounded-lg p-2 font-bold bg-white"
+                        />
+                        <p className="text-[10px] text-slate-500 mt-0.5">
+                          แนะนำ 09:00 น. ให้ตรงรอบ Cron อัตโนมัติ
+                        </p>
+                      </div>
+                    </div>
+                    {(() => {
+                      const dNum = Math.max(1, Math.min(28, Number(dueDay) || 10));
+                      const sNum = Math.max(2, Math.min(31, Number(lateFeeStopDay) || 28));
+                      const maxDays = Math.max(1, sNum - (dNum + 1));
+                      const maxSingle = maxDays * 50;
+                      const maxPaired = maxDays * 100;
+                      return (
+                        <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-[11px] text-amber-950 font-medium">
+                          📌 สรุปกติกา: ออกบิลวันที่ <b>{billCycleStartDay}</b> • ชำระได้ถึงวันที่ <b>{dNum}</b> • เริ่มปรับวันที่ <b>{dNum + 1}–{Math.max(dNum + 1, sNum - 1)}</b> เวลา <b>{lateFeeCutoffTime} น.</b> (สูงสุด <b>{maxDays} วัน = {maxSingle.toLocaleString()} บ.</b> / ห้องคู่ <b>{maxPaired.toLocaleString()} บ.</b>) • หยุดวันที่ <b>{sNum}</b> • ค้างข้ามเดือนคิดดอกเบี้ย <b>2% ทบต้น</b>
+                          <span className="block text-[10px] text-amber-800 mt-0.5">
+                            * หมายเหตุ: หากจะเปลี่ยนกติกาในอนาคต ควรล็อคค่าปรับงวดเก่าที่ค้างอยู่ก่อนเปลี่ยนตัวเลข • เดือนกุมภาพันธ์ระบบจะปรับวันอัตโนมัติไม่ให้ล้น • งวด 2026-12 ใช้กติกาเฉพาะ (6–24 ธ.ค. = 18 วัน)
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div>
