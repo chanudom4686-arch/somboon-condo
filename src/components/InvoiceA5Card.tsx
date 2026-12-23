@@ -1,7 +1,7 @@
 'use client';
 
-// A5 Invoice Image Card Renderer (Single Room & Multi-Room Consolidated) for LINE OA
-// Version 1.0 - Crisp 794px landscape monochrome layout matching PrintBills4PerA4 A5 style
+// A5 / Portrait (4-per-A4) Invoice Image Card Renderer (Single Room & Multi-Room Consolidated) for LINE OA
+// Version 1.1 - Support Portrait (4-per-A4 Mobile-Friendly Default) & Landscape (A5) Layouts for Single & Consolidated Invoices
 
 import React from 'react';
 import { BillCalculationResult, CondoConfig, MeterLog, Room } from '@/types/condo';
@@ -11,6 +11,8 @@ import {
   DEFAULT_LINE_QR_NOTE,
   formatEnglishOrdinal,
 } from '@/components/PrintBills4PerA4';
+
+export type InvoiceImageLayout = 'portrait' | 'landscape';
 
 export function formatBankNameBilingual(name: string): string {
   const clean = (name || '').trim();
@@ -104,6 +106,7 @@ export interface SingleRoomInvoiceA5CardProps {
   config: Partial<CondoConfig>;
   bankQrDataUrl?: string;
   lineQrDataUrl?: string;
+  layout?: InvoiceImageLayout;
 }
 
 export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = ({
@@ -113,6 +116,7 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
   config,
   bankQrDataUrl,
   lineQrDataUrl,
+  layout = 'portrait',
 }) => {
   const condoName = config.CONDO_NAME || 'นิติบุคคลอาคารชุด สมบูรณ์คอนโดทาวน์';
   const displayBankName = formatBankNameBilingual(config.BANK_NAME || 'ธนาคารกสิกรไทย');
@@ -146,6 +150,268 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
   const renderedInvoiceFooterLines = splitNoteLines(
     renderDynamicInvoiceNote(rawInvoiceFooterNote, dueDayNum, bill.due_date)
   );
+
+  if (layout === 'portrait') {
+    return (
+      <div
+        className="w-[480px] bg-white text-black px-5 py-4 border-2 border-black flex flex-col justify-between box-border font-sans"
+        style={{ minHeight: '686px' }}
+      >
+        {/* TOP CONTENT */}
+        <div>
+          {/* Header */}
+          <div className="flex justify-between items-start border-b-2 border-black pb-2 mb-2 gap-2">
+            <div className="min-w-0">
+              <div className="font-extrabold text-black leading-tight text-[17px]">{condoName}</div>
+              <div className="font-bold text-neutral-800 text-[11px] mt-0.5">ใบแจ้งหนี้ / INVOICE</div>
+            </div>
+            <div className="text-right shrink-0">
+              <div className="font-extrabold text-black border-[1.5px] border-black rounded bg-neutral-100 inline-block leading-tight text-[17px] px-2.5 py-0.5">
+                ห้อง {bill.formatted_room}
+              </div>
+              <div className="text-neutral-700 mt-0.5 font-mono text-[10.5px]">{bill.invoice_no}</div>
+            </div>
+          </div>
+
+          {/* Unified 2-Line Period + Due Date + Meter Strip */}
+          <div className="border-[1.5px] border-black bg-neutral-100 rounded px-2.5 py-1.5 mb-2 text-[13px] leading-[1.35] text-black">
+            <div className="flex justify-between">
+              <span>
+                <b>รอบบิล:</b> {bill.period}
+              </span>
+              <span>
+                <b>ครบกำหนด / Due:</b> <u className="font-bold">{bill.due_date}</u>
+              </span>
+            </div>
+            <div className="flex justify-between border-t border-dotted border-neutral-500 mt-1 pt-1">
+              <span>
+                <b>มิเตอร์:</b>{' '}
+                <span className="font-mono font-bold">
+                  {bill.prev_meter} ➔ {bill.curr_meter}
+                </span>
+              </span>
+              <span>
+                <b>ใช้น้ำ:</b> {bill.units_used} หน่วย
+              </span>
+            </div>
+          </div>
+
+          {/* Calculation Breakdown Table */}
+          <table className="w-full border-collapse mb-2 text-black text-[13.5px]">
+            <tbody>
+              <tr className="bg-neutral-100 border-y border-black">
+                <td colSpan={2} className="font-bold py-1 px-1.5 text-[11.5px]">
+                  รอบปัจจุบัน ({bill.period}) / Current Period
+                </td>
+              </tr>
+              <tr className="border-b border-neutral-300">
+                <td className="py-1 px-1">
+                  1. ค่าน้ำ / Water ({bill.units_used}×{bill.water_rate})
+                </td>
+                <td className="py-1 px-1 text-right font-mono font-semibold whitespace-nowrap">
+                  {fmtAmt(bill.water_amount)}
+                </td>
+              </tr>
+              <tr className="border-b border-neutral-300">
+                <td className="py-1 px-1">
+                  2. บำบัดน้ำเสีย / Waste ({bill.units_used}×{bill.wastewater_rate})
+                </td>
+                <td className="py-1 px-1 text-right font-mono font-semibold whitespace-nowrap">
+                  {fmtAmt(bill.wastewater_amount)}
+                </td>
+              </tr>
+              <tr className="border-b border-neutral-300">
+                <td className="py-1 px-1">3. ค่าส่วนกลาง / Common Fee</td>
+                <td className="py-1 px-1 text-right font-mono font-semibold whitespace-nowrap">
+                  {fmtAmt(bill.common_fee)}
+                </td>
+              </tr>
+              {customLineItems.map((cItem, cIdx) => (
+                <tr key={cIdx} className="border-b border-neutral-300 font-semibold">
+                  <td className="py-1 px-1">
+                    {cIdx + 4}. {cItem.label}
+                  </td>
+                  <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
+                    {cItem.amount > 0 ? `+${fmtAmt(cItem.amount)}` : fmtAmt(cItem.amount)}
+                  </td>
+                </tr>
+              ))}
+              {(bill.late_fee || 0) > 0 && (
+                <tr className="border-b border-neutral-300 font-semibold">
+                  <td className="py-1 px-1">ค่าปรับล่าช้า / Late Fee</td>
+                  <td className="py-1 px-1 text-right font-mono whitespace-nowrap">+{fmtAmt(bill.late_fee)}</td>
+                </tr>
+              )}
+              {bill.contribution_deducted > 0 && (
+                <tr className="border-b border-neutral-300 font-semibold">
+                  <td className="py-1 px-1">★ หักเครดิตสมทบทุน / Fund Credit</td>
+                  <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
+                    -{fmtAmt(bill.contribution_deducted)}
+                  </td>
+                </tr>
+              )}
+              {bill.prepaid_deducted > 0 && (
+                <tr className="border-b border-neutral-300 font-semibold">
+                  <td className="py-1 px-1">★ หักเงินฝากล่วงหน้า / Prepaid</td>
+                  <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
+                    -{fmtAmt(bill.prepaid_deducted)}
+                  </td>
+                </tr>
+              )}
+              {isPartialInvoice && (
+                <tr className="border-b border-neutral-300 font-semibold">
+                  <td className="py-1 px-1">ชำระแล้วบางส่วน / Partial Paid</td>
+                  <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
+                    -{fmtAmt(paySummary.paidAmount)}
+                  </td>
+                </tr>
+              )}
+              {hasPriorSection && (
+                <>
+                  <tr className="border-b border-black font-bold">
+                    <td className="py-1 pl-3 pr-1">รวมรอบปัจจุบัน / Subtotal</td>
+                    <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
+                      {fmtAmt(currentPeriodSubtotal)}
+                    </td>
+                  </tr>
+                  <tr className="bg-neutral-100 border-b border-black">
+                    <td colSpan={2} className="font-bold py-1 px-1.5 text-[11.5px]">
+                      ค้างชำระและค่าปรับ / Previous Arrears
+                    </td>
+                  </tr>
+                  {bill.outstanding_balance > 0 && (
+                    <tr className="border-b border-neutral-300 font-semibold">
+                      <td className="py-1 px-1">ค้างยกมา / Arrears</td>
+                      <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
+                        +{fmtAmt(bill.outstanding_balance)}
+                      </td>
+                    </tr>
+                  )}
+                  {priorUnpaid?.items.map((pu) => (
+                    <React.Fragment key={pu.period}>
+                      {pu.principalRemaining > 0 && (
+                        <tr className="border-b border-neutral-300 font-semibold">
+                          <td className="py-1 px-1">
+                            ค้าง {pu.period}
+                            {pu.paidAmount > 0 ? ` (จ่ายแล้ว ${pu.paidAmount.toLocaleString()})` : ''} / Arrears
+                          </td>
+                          <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
+                            +{fmtAmt(pu.principalRemaining)}
+                          </td>
+                        </tr>
+                      )}
+                      {pu.lateFeeRemaining > 0 && (
+                        <tr className="border-b border-neutral-300 font-semibold">
+                          <td className="py-1 px-1">
+                            {!pu.isManualLocked && pu.daysLate > 0
+                              ? `ปรับ ${pu.period} (${pu.daysLate} วัน×${pu.dailyRate}${
+                                  pu.rolloverInterestFee > 0 ? '+2%' : ''
+                                }) / Late`
+                              : `ปรับ ${pu.period} / Late Fee`}
+                          </td>
+                          <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
+                            +{fmtAmt(pu.lateFeeRemaining)}
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  ))}
+                </>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* BOTTOM 3 ZONES */}
+        <div>
+          {/* Zone 1: Total Box */}
+          <div className="border-2 border-black bg-neutral-100 text-black rounded flex justify-between items-center px-3 py-2 mb-2">
+            <div>
+              <div className="font-extrabold text-black leading-tight text-[14px]">
+                {isPartialInvoice ? 'ยอดคงเหลือที่ต้องชำระ' : 'ยอดรวมที่ต้องชำระ'}
+              </div>
+              <div className="font-bold text-neutral-700 leading-tight text-[10px]">
+                {isPartialInvoice ? 'REMAINING DUE' : 'TOTAL DUE'}
+              </div>
+            </div>
+            <div className="text-right">
+              <span className="font-black text-black font-mono leading-none text-[24px]">
+                {fmtAmt(effectiveTotalForBox)}
+              </span>
+              <span className="font-bold text-black ml-1 text-[12px]">บาท</span>
+            </div>
+          </div>
+
+          {/* Zone 2: Stacked Bold Bank Transfer Info + QR + Proof Note */}
+          <div className="bg-white border border-black rounded text-black px-3 py-2 mb-1.5">
+            <div className="border-b border-black pb-1.5 mb-2 space-y-0.5">
+              <div className="text-[13.5px] font-bold leading-tight">โอน: {displayBankName}</div>
+              <div className="font-mono font-black text-[19px] tracking-wide leading-tight">{bankAccNo}</div>
+              <div className="flex flex-wrap justify-between items-baseline gap-x-2 text-[13px] font-bold leading-tight">
+                <span className="break-words">{bankAccName}</span>
+                {bill.contribution_after > 0 && (
+                  <span className="whitespace-nowrap text-[11.5px]">
+                    เครดิต {bill.contribution_after.toLocaleString()}฿
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              {hasBankQr && (
+                <div className="flex flex-col items-center shrink-0">
+                  <img
+                    src={bankQrSrc}
+                    alt="Bank Transfer QR"
+                    crossOrigin="anonymous"
+                    className="w-20 h-20 border border-black rounded bg-white p-0.5 object-contain"
+                  />
+                  <span className="font-bold mt-0.5 text-center leading-tight text-[8.5px] max-w-[80px] truncate">
+                    {bankQrNote}
+                  </span>
+                </div>
+              )}
+
+              {hasLineQr && (
+                <div className="flex flex-col items-center shrink-0">
+                  <img
+                    src={lineQrSrc}
+                    alt="LINE OA QR"
+                    crossOrigin="anonymous"
+                    className="w-20 h-20 border border-black rounded bg-white p-0.5 object-contain"
+                  />
+                  <span className="font-extrabold mt-0.5 text-center leading-tight text-[9px]">LINE OA</span>
+                </div>
+              )}
+
+              <div className="flex-1 min-w-0 break-words space-y-0.5 text-[11.5px] leading-[1.35]">
+                {renderedLineQrNoteLines.map((line, idx) => (
+                  <div
+                    key={idx}
+                    className={idx === 0 ? 'font-bold text-black' : 'text-[10.5px] font-normal text-neutral-800'}
+                  >
+                    {idx === 0 ? `📌 ${line}` : line}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Zone 3: Centered Footer Policy */}
+          <div className="border-t border-black pt-1 text-center break-words space-y-0.5 text-[11px] leading-[1.3]">
+            {renderedInvoiceFooterLines.map((line, idx) => (
+              <div
+                key={idx}
+                className={idx === 0 ? 'font-bold text-black' : 'text-[10px] font-normal text-neutral-800'}
+              >
+                {line}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -418,6 +684,7 @@ export interface ConsolidatedInvoiceA5CardProps {
   config: Partial<CondoConfig>;
   bankQrDataUrl?: string;
   lineQrDataUrl?: string;
+  layout?: InvoiceImageLayout;
 }
 
 export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps> = ({
@@ -427,6 +694,7 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
   config,
   bankQrDataUrl,
   lineQrDataUrl,
+  layout = 'portrait',
 }) => {
   const condoName = config.CONDO_NAME || 'นิติบุคคลอาคารชุด สมบูรณ์คอนโดทาวน์';
   const displayBankName = formatBankNameBilingual(config.BANK_NAME || 'ธนาคารกสิกรไทย');
@@ -497,6 +765,157 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
   const renderedInvoiceFooterLines = splitNoteLines(
     renderDynamicInvoiceNote(rawInvoiceFooterNote, dueDayNum, dueDate)
   );
+
+  if (layout === 'portrait') {
+    return (
+      <div
+        className="w-[480px] bg-white text-black px-5 py-4 border-2 border-black flex flex-col justify-between box-border font-sans"
+        style={{ minHeight: '686px' }}
+      >
+        {/* TOP CONTENT */}
+        <div>
+          {/* Header */}
+          <div className="flex justify-between items-start border-b-2 border-black pb-2 mb-2 gap-2">
+            <div className="min-w-0">
+              <div className="font-extrabold text-black leading-tight text-[17px]">{condoName}</div>
+              <div className="font-bold text-neutral-800 text-[11px] mt-0.5">
+                ใบแจ้งหนี้รวม {items.length} ห้องชุด / CONSOLIDATED
+              </div>
+            </div>
+            <div className="text-right shrink-0">
+              <div className="font-extrabold text-black border-[1.5px] border-black rounded bg-neutral-100 inline-block leading-tight text-[16px] px-2.5 py-0.5">
+                รวม {items.length} ห้อง
+              </div>
+              <div className="text-neutral-700 mt-0.5 text-[10.5px] font-semibold">
+                {ownerName || 'ท่านเจ้าของร่วม'}
+              </div>
+            </div>
+          </div>
+
+          {/* Period & Due Date Strip */}
+          <div className="flex justify-between items-center border-[1.5px] border-black bg-neutral-100 rounded px-2.5 py-1.5 mb-2.5 text-[13px] text-black">
+            <div>
+              <b>รอบบิล:</b> {period}
+            </div>
+            <div>
+              <b>ครบกำหนด / Due:</b> <u className="font-bold">{dueDate}</u>
+            </div>
+          </div>
+
+          {/* Stacked Per-Room Cards */}
+          <div className="space-y-2 mb-2.5">
+            {rows.map((r) => (
+              <div key={r.room.room_no} className="border border-black rounded p-2.5 bg-white">
+                <div className="flex justify-between items-baseline gap-2">
+                  <span className="text-[14px] font-extrabold text-black">ห้อง {r.bill.formatted_room}</span>
+                  <span className="text-[14.5px] font-mono font-black text-black whitespace-nowrap">
+                    รวม {fmtAmt(r.roomEffectiveTotal)} บ.
+                  </span>
+                </div>
+                <div className="text-[12px] text-neutral-800 mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
+                  <span>
+                    มิเตอร์{' '}
+                    <span className="font-mono font-semibold">
+                      {r.bill.prev_meter}➔{r.bill.curr_meter}
+                    </span>{' '}
+                    ({r.bill.units_used} น.)
+                  </span>
+                  <span>| น้ำ+บำบัด {fmtAmt(r.waterAndWaste)}</span>
+                  <span>| ส่วนกลาง {fmtAmt(r.bill.common_fee)}</span>
+                </div>
+                {(r.subNotes.length > 0 || r.extrasAndArrears !== 0) && (
+                  <div className="text-[11px] font-semibold text-black border-t border-dotted border-neutral-400 pt-1 mt-1">
+                    {r.subNotes.length > 0
+                      ? r.subNotes.join(' | ')
+                      : `รายการเพิ่มเติม/ค้างชำระ: ${r.extrasAndArrears > 0 ? '+' : ''}${fmtAmt(r.extrasAndArrears)} บ.`}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* BOTTOM 3 ZONES */}
+        <div>
+          {/* Zone 1: Grand Total Box */}
+          <div className="border-2 border-black bg-neutral-100 text-black rounded flex justify-between items-center px-3 py-2 mb-2">
+            <div>
+              <div className="font-extrabold text-black leading-tight text-[14px]">
+                ยอดรวมทุกห้อง ({items.length} ห้อง)
+              </div>
+              <div className="font-bold text-neutral-700 leading-tight text-[10px]">TOTAL AMOUNT DUE</div>
+            </div>
+            <div className="text-right">
+              <span className="font-black text-black font-mono leading-none text-[24px]">
+                {fmtAmt(grandTotal)}
+              </span>
+              <span className="font-bold text-black ml-1 text-[12px]">บาท</span>
+            </div>
+          </div>
+
+          {/* Zone 2: Stacked Bold Bank Transfer Info + QR + Proof Note */}
+          <div className="bg-white border border-black rounded text-black px-3 py-2 mb-1.5">
+            <div className="border-b border-black pb-1.5 mb-2 space-y-0.5">
+              <div className="text-[13.5px] font-bold leading-tight">โอน: {displayBankName}</div>
+              <div className="font-mono font-black text-[19px] tracking-wide leading-tight">{bankAccNo}</div>
+              <div className="text-[13px] font-bold leading-tight break-words">{bankAccName}</div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              {hasBankQr && (
+                <div className="flex flex-col items-center shrink-0">
+                  <img
+                    src={bankQrSrc}
+                    alt="Bank Transfer QR"
+                    crossOrigin="anonymous"
+                    className="w-20 h-20 border border-black rounded bg-white p-0.5 object-contain"
+                  />
+                  <span className="font-bold mt-0.5 text-center leading-tight text-[8.5px] max-w-[80px] truncate">
+                    {bankQrNote}
+                  </span>
+                </div>
+              )}
+
+              {hasLineQr && (
+                <div className="flex flex-col items-center shrink-0">
+                  <img
+                    src={lineQrSrc}
+                    alt="LINE OA QR"
+                    crossOrigin="anonymous"
+                    className="w-20 h-20 border border-black rounded bg-white p-0.5 object-contain"
+                  />
+                  <span className="font-extrabold mt-0.5 text-center leading-tight text-[9px]">LINE OA</span>
+                </div>
+              )}
+
+              <div className="flex-1 min-w-0 break-words space-y-0.5 text-[11.5px] leading-[1.35]">
+                {renderedLineQrNoteLines.map((line, idx) => (
+                  <div
+                    key={idx}
+                    className={idx === 0 ? 'font-bold text-black' : 'text-[10.5px] font-normal text-neutral-800'}
+                  >
+                    {idx === 0 ? `📌 ${line}` : line}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Zone 3: Centered Footer Policy */}
+          <div className="border-t border-black pt-1 text-center break-words space-y-0.5 text-[11px] leading-[1.3]">
+            {renderedInvoiceFooterLines.map((line, idx) => (
+              <div
+                key={idx}
+                className={idx === 0 ? 'font-bold text-black' : 'text-[10px] font-normal text-neutral-800'}
+              >
+                {line}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

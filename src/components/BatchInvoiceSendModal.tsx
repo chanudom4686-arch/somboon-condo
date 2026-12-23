@@ -1,7 +1,7 @@
 'use client';
 
-// Batch A5 Invoice Image Generator & LINE Push Modal (Single & Consolidated Multi-Room)
-// Version 1.0 - Renders crisp A5 PNG invoices, stores index in condo_config (INVOICE_IMAGES_{period}), and pushes image + short bank caption
+// Batch Invoice Image Generator & LINE Push Modal (Portrait 4-per-A4 Default & Landscape A5)
+// Version 1.1 - Default to Portrait 4-per-A4 Mobile Layout with Landscape A5 Toggle
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { toPng } from 'html-to-image';
@@ -11,6 +11,7 @@ import { createClient } from '@/utils/supabase/client';
 import {
   buildInvoiceCaptionText,
   ConsolidatedInvoiceA5Card,
+  InvoiceImageLayout,
   SingleRoomInvoiceA5Card,
 } from '@/components/InvoiceA5Card';
 
@@ -71,6 +72,7 @@ export const BatchInvoiceSendModal: React.FC<BatchInvoiceSendModalProps> = ({
   const [filterMode, setFilterMode] = useState<'unsent' | 'all'>(() =>
     preselectedRoomNos && preselectedRoomNos.length > 0 ? 'all' : 'unsent'
   );
+  const [imageLayout, setImageLayout] = useState<InvoiceImageLayout>('portrait');
 
   const displayedRooms = useMemo(() => {
     if (filterMode === 'unsent') {
@@ -288,7 +290,7 @@ export const BatchInvoiceSendModal: React.FC<BatchInvoiceSendModalProps> = ({
 
         const dataUrl = await toPng(hiddenInvoiceRef.current, {
           cacheBust: true,
-          pixelRatio: 2,
+          pixelRatio: imageLayout === 'portrait' ? 2.5 : 2,
           quality: 0.95,
           backgroundColor: '#ffffff',
         });
@@ -403,6 +405,7 @@ export const BatchInvoiceSendModal: React.FC<BatchInvoiceSendModalProps> = ({
           config={config}
           bankQrDataUrl={bankQrDataUrl}
           lineQrDataUrl={lineQrDataUrl}
+          layout={imageLayout}
         />
       );
     }
@@ -415,6 +418,7 @@ export const BatchInvoiceSendModal: React.FC<BatchInvoiceSendModalProps> = ({
         config={config}
         bankQrDataUrl={bankQrDataUrl}
         lineQrDataUrl={lineQrDataUrl}
+        layout={imageLayout}
       />
     );
   };
@@ -426,10 +430,10 @@ export const BatchInvoiceSendModal: React.FC<BatchInvoiceSendModalProps> = ({
         <div className="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between gap-3">
           <div>
             <h3 className="font-bold text-sm sm:text-base flex items-center gap-2">
-              <span>🖼️ ส่งใบแจ้งหนี้รูปภาพ A5 ทาง LINE OA (รอบ {period})</span>
+              <span>🖼️ ส่งใบแจ้งหนี้รูปภาพทาง LINE OA (รอบ {period})</span>
             </h3>
             <p className="text-[11px] text-slate-300 mt-0.5">
-              แบบ A: ส่งรูปบิล A5 (1 รูป) + ข้อความสั้นเลขบัญชีสำหรับคัดลอก • เจ้าของหลายห้องรวมเป็นรูปเดียวอัตโนมัติ
+              แบบ A: ส่งรูปบิล (แนวตั้ง 4 บิล/A4 หรือ แนวนอน A5) + ข้อความสั้นเลขบัญชีสำหรับคัดลอก • เจ้าของหลายห้องรวมเป็นรูปเดียวอัตโนมัติ
             </p>
           </div>
           <button
@@ -576,13 +580,42 @@ export const BatchInvoiceSendModal: React.FC<BatchInvoiceSendModalProps> = ({
           <div className="lg:col-span-7 bg-slate-100 flex flex-col min-h-0 overflow-y-auto p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="font-bold text-slate-700">
-                👁️ ตัวอย่างรูปบิล A5 ที่จะส่ง (รวมแล้ว {sendTargets.length} รูป จาก {selectedRoomNos.length} ห้อง)
+                👁️ ตัวอย่างรูปบิลที่จะส่ง (รวมแล้ว {sendTargets.length} รูป จาก {selectedRoomNos.length} ห้อง)
               </div>
-              {sendTargets.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={isRunning}
+                  onClick={() => setImageLayout('portrait')}
+                  className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition cursor-pointer ${
+                    imageLayout === 'portrait'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  📱 แนวตั้ง (แบบ 4 บิล/A4 — แนะนำ)
+                </button>
+                <button
+                  type="button"
+                  disabled={isRunning}
+                  onClick={() => setImageLayout('landscape')}
+                  className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition cursor-pointer ${
+                    imageLayout === 'landscape'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  📄 แนวนอน (แบบ A5)
+                </button>
+              </div>
+            </div>
+
+            {sendTargets.length > 1 && (
+              <div className="flex justify-end">
                 <select
                   value={activePreviewTarget?.key || ''}
                   onChange={(e) => setPreviewTargetKey(e.target.value)}
-                  className="border border-slate-300 rounded-lg px-2 py-1 bg-white font-semibold text-xs max-w-[260px]"
+                  className="border border-slate-300 rounded-lg px-2 py-1 bg-white font-semibold text-xs max-w-[300px]"
                 >
                   {sendTargets.map((t) => (
                     <option key={t.key} value={t.key}>
@@ -592,8 +625,8 @@ export const BatchInvoiceSendModal: React.FC<BatchInvoiceSendModalProps> = ({
                     </option>
                   ))}
                 </select>
-              )}
-            </div>
+              </div>
+            )}
 
             {activePreviewTarget ? (
               <div className="overflow-x-auto pb-2">

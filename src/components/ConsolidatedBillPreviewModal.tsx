@@ -1,7 +1,7 @@
 'use client';
 
 // Modal component for Previewing, Copying, and Sending Consolidated Multi-Room Bills
-// Version 2.21 - Show Prior Unpaid Arrears Breakdown Per Room in Consolidated Preview
+// Version 2.22 - Open Image Invoice Sender Directly Without Double Confirmation
 
 import React, { useState } from 'react';
 import { Room, MeterLog, CondoConfig, BillCalculationResult } from '@/types/condo';
@@ -74,13 +74,6 @@ export function ConsolidatedBillPreviewModal({
       alert(`⚠️ เจ้าของท่านนี้ยังไม่ได้ผูก LINE OA กับห้องชุดใดเลย (${ownerName})`);
       return;
     }
-    const confirmMsg =
-      `ยืนยันส่งบิลรวม ${rooms.length} ห้องชุด ให้ "${ownerName}" ผ่าน LINE OA?\n` +
-      `• ยอดรวมสุทธิ: ${formatted.consolidatedTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท\n` +
-      `• ห้องที่ผูก LINE: ${linkedCount} ห้อง\n` +
-      `• กำหนดชำระ: ${formatted.dueDate}`;
-    if (!window.confirm(confirmMsg)) return;
-
     await onSendLine(rooms.map((r) => r.room_no));
   };
 
@@ -333,8 +326,8 @@ export function ConsolidatedBillPreviewModal({
               onClick={handleConfirmSendLine}
               className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs disabled:opacity-40 transition-colors flex items-center gap-1.5 cursor-pointer"
             >
-              <span>📲</span>
-              <span>{isSendingLine ? 'กำลังส่ง LINE...' : `ส่งบิล LINE รวม (${linkedCount} ห้อง)`}</span>
+              <span>🖼️</span>
+              <span>{isSendingLine ? 'กำลังเปิด...' : `ส่งบิลรูปภาพทาง LINE (${linkedCount} ห้อง)`}</span>
             </button>
             <button
               type="button"
