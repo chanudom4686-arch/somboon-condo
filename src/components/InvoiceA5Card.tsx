@@ -1,7 +1,7 @@
 'use client';
 
 // A5 / Portrait (4-per-A4) Invoice Image Card Renderer (Single Room & Multi-Room Consolidated) for LINE OA
-// Version 1.1 - Support Portrait (4-per-A4 Mobile-Friendly Default) & Landscape (A5) Layouts for Single & Consolidated Invoices
+// Version 1.2 - Full Bilingual (TH/EN) Labels for Consolidated Multi-Room Portrait & Landscape Invoice Images
 
 import React from 'react';
 import { BillCalculationResult, CondoConfig, MeterLog, Room } from '@/types/condo';
@@ -728,19 +728,21 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
     );
 
     const subNotes: string[] = [];
-    if ((bill.late_fee || 0) > 0) subNotes.push(`ค่าปรับ ${bill.late_fee.toLocaleString()} บ.`);
-    if (bill.outstanding_balance > 0) subNotes.push(`ค้างยกมา ${bill.outstanding_balance.toLocaleString()} บ.`);
+    if ((bill.late_fee || 0) > 0) subNotes.push(`ค่าปรับ / Late Fee +${bill.late_fee.toLocaleString()}`);
+    if (bill.outstanding_balance > 0) subNotes.push(`ค้างยกมา / Arrears +${bill.outstanding_balance.toLocaleString()}`);
     if (priorUnpaid && priorUnpaid.items.length > 0) {
       priorUnpaid.items.forEach((pu) => {
-        subNotes.push(`ค้างรอบ ${pu.period}: ${pu.remainingAmount.toLocaleString()} บ.`);
+        subNotes.push(`ค้างรอบ ${pu.period} / Unpaid: +${pu.remainingAmount.toLocaleString()}`);
       });
     }
     if (bill.special_items !== 0) {
-      subNotes.push(`${bill.special_items_note || 'รายการพิเศษ'} (${bill.special_items > 0 ? '+' : ''}${bill.special_items.toLocaleString()})`);
+      subNotes.push(
+        `${bill.special_items_note || 'รายการพิเศษ / Extra'} (${bill.special_items > 0 ? '+' : ''}${bill.special_items.toLocaleString()})`
+      );
     }
-    if (bill.contribution_deducted > 0) subNotes.push(`หักเครดิต -${bill.contribution_deducted.toLocaleString()}`);
-    if (bill.prepaid_deducted > 0) subNotes.push(`หักล่วงหน้า -${bill.prepaid_deducted.toLocaleString()}`);
-    if (isPartial) subNotes.push(`จ่ายแล้ว -${paySummary.paidAmount.toLocaleString()}`);
+    if (bill.contribution_deducted > 0) subNotes.push(`หักเครดิต / Credit -${bill.contribution_deducted.toLocaleString()}`);
+    if (bill.prepaid_deducted > 0) subNotes.push(`หักล่วงหน้า / Prepaid -${bill.prepaid_deducted.toLocaleString()}`);
+    if (isPartial) subNotes.push(`จ่ายแล้ว / Paid -${paySummary.paidAmount.toLocaleString()}`);
 
     return {
       room,
@@ -779,12 +781,12 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
             <div className="min-w-0">
               <div className="font-extrabold text-black leading-tight text-[17px]">{condoName}</div>
               <div className="font-bold text-neutral-800 text-[11px] mt-0.5">
-                ใบแจ้งหนี้รวม {items.length} ห้องชุด / CONSOLIDATED
+                ใบแจ้งหนี้รวม {items.length} ห้องชุด / CONSOLIDATED INVOICE
               </div>
             </div>
             <div className="text-right shrink-0">
-              <div className="font-extrabold text-black border-[1.5px] border-black rounded bg-neutral-100 inline-block leading-tight text-[16px] px-2.5 py-0.5">
-                รวม {items.length} ห้อง
+              <div className="font-extrabold text-black border-[1.5px] border-black rounded bg-neutral-100 inline-block leading-tight text-[15px] px-2.5 py-0.5">
+                {items.length} ห้อง / Rooms
               </div>
               <div className="text-neutral-700 mt-0.5 text-[10.5px] font-semibold">
                 {ownerName || 'ท่านเจ้าของร่วม'}
@@ -793,9 +795,9 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
           </div>
 
           {/* Period & Due Date Strip */}
-          <div className="flex justify-between items-center border-[1.5px] border-black bg-neutral-100 rounded px-2.5 py-1.5 mb-2.5 text-[13px] text-black">
+          <div className="flex justify-between items-center border-[1.5px] border-black bg-neutral-100 rounded px-2.5 py-1.5 mb-2.5 text-[12.5px] text-black">
             <div>
-              <b>รอบบิล:</b> {period}
+              <b>รอบบิล / Period:</b> {period}
             </div>
             <div>
               <b>ครบกำหนด / Due:</b> <u className="font-bold">{dueDate}</u>
@@ -807,27 +809,29 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
             {rows.map((r) => (
               <div key={r.room.room_no} className="border border-black rounded p-2.5 bg-white">
                 <div className="flex justify-between items-baseline gap-2">
-                  <span className="text-[14px] font-extrabold text-black">ห้อง {r.bill.formatted_room}</span>
-                  <span className="text-[14.5px] font-mono font-black text-black whitespace-nowrap">
-                    รวม {fmtAmt(r.roomEffectiveTotal)} บ.
+                  <span className="text-[14px] font-extrabold text-black">
+                    ห้อง / Room {r.bill.formatted_room}
+                  </span>
+                  <span className="text-[14px] font-mono font-black text-black whitespace-nowrap">
+                    {fmtAmt(r.roomEffectiveTotal)} บาท / THB
                   </span>
                 </div>
-                <div className="text-[12px] text-neutral-800 mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
-                  <span>
-                    มิเตอร์{' '}
-                    <span className="font-mono font-semibold">
-                      {r.bill.prev_meter}➔{r.bill.curr_meter}
-                    </span>{' '}
-                    ({r.bill.units_used} น.)
-                  </span>
-                  <span>| น้ำ+บำบัด {fmtAmt(r.waterAndWaste)}</span>
-                  <span>| ส่วนกลาง {fmtAmt(r.bill.common_fee)}</span>
+                <div className="text-[11.5px] text-neutral-800 mt-1">
+                  มิเตอร์ / Meter:{' '}
+                  <span className="font-mono font-semibold">
+                    {r.bill.prev_meter}➔{r.bill.curr_meter}
+                  </span>{' '}
+                  ({r.bill.units_used} หน่วย / Units)
+                </div>
+                <div className="text-[11.5px] text-neutral-800 mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
+                  <span>น้ำ+บำบัด / Water: {fmtAmt(r.waterAndWaste)}</span>
+                  <span>| ส่วนกลาง / Common: {fmtAmt(r.bill.common_fee)}</span>
                 </div>
                 {(r.subNotes.length > 0 || r.extrasAndArrears !== 0) && (
                   <div className="text-[11px] font-semibold text-black border-t border-dotted border-neutral-400 pt-1 mt-1">
                     {r.subNotes.length > 0
                       ? r.subNotes.join(' | ')
-                      : `รายการเพิ่มเติม/ค้างชำระ: ${r.extrasAndArrears > 0 ? '+' : ''}${fmtAmt(r.extrasAndArrears)} บ.`}
+                      : `รายการเพิ่มเติม/ค้าง / Extra & Arrears: ${r.extrasAndArrears > 0 ? '+' : ''}${fmtAmt(r.extrasAndArrears)}`}
                   </div>
                 )}
               </div>
@@ -843,20 +847,22 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
               <div className="font-extrabold text-black leading-tight text-[14px]">
                 ยอดรวมทุกห้อง ({items.length} ห้อง)
               </div>
-              <div className="font-bold text-neutral-700 leading-tight text-[10px]">TOTAL AMOUNT DUE</div>
+              <div className="font-bold text-neutral-700 leading-tight text-[10px]">
+                TOTAL AMOUNT DUE ({items.length} ROOMS)
+              </div>
             </div>
             <div className="text-right">
               <span className="font-black text-black font-mono leading-none text-[24px]">
                 {fmtAmt(grandTotal)}
               </span>
-              <span className="font-bold text-black ml-1 text-[12px]">บาท</span>
+              <span className="font-bold text-black ml-1 text-[11.5px]">บาท / THB</span>
             </div>
           </div>
 
           {/* Zone 2: Stacked Bold Bank Transfer Info + QR + Proof Note */}
           <div className="bg-white border border-black rounded text-black px-3 py-2 mb-1.5">
             <div className="border-b border-black pb-1.5 mb-2 space-y-0.5">
-              <div className="text-[13.5px] font-bold leading-tight">โอน: {displayBankName}</div>
+              <div className="text-[13.5px] font-bold leading-tight">โอน / Transfer: {displayBankName}</div>
               <div className="font-mono font-black text-[19px] tracking-wide leading-tight">{bankAccNo}</div>
               <div className="text-[13px] font-bold leading-tight break-words">{bankAccName}</div>
             </div>
@@ -953,15 +959,15 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
         </div>
 
         {/* Consolidated Per-Room Breakdown Table */}
-        <table className="w-full border-collapse mb-2.5 text-black text-[12.5px] border border-black">
+        <table className="w-full border-collapse mb-2.5 text-black text-[12px] border border-black">
           <thead>
             <tr className="bg-neutral-200 border-b-[1.5px] border-black font-bold">
               <th className="py-1.5 px-2 text-left border-r border-neutral-400">ห้อง / Room</th>
-              <th className="py-1.5 px-2 text-center border-r border-neutral-400">มิเตอร์ (หน่วย)</th>
-              <th className="py-1.5 px-2 text-right border-r border-neutral-400">ค่าน้ำ+บำบัด</th>
-              <th className="py-1.5 px-2 text-right border-r border-neutral-400">ส่วนกลาง</th>
-              <th className="py-1.5 px-2 text-right border-r border-neutral-400">ค้าง/ค่าปรับ/อื่นๆ</th>
-              <th className="py-1.5 px-2 text-right">รวม (บ.)</th>
+              <th className="py-1.5 px-2 text-center border-r border-neutral-400">มิเตอร์ / Meter</th>
+              <th className="py-1.5 px-2 text-right border-r border-neutral-400">ค่าน้ำ+บำบัด / Water</th>
+              <th className="py-1.5 px-2 text-right border-r border-neutral-400">ส่วนกลาง / Common</th>
+              <th className="py-1.5 px-2 text-right border-r border-neutral-400">ค้าง/ปรับ/อื่นๆ / Arrears</th>
+              <th className="py-1.5 px-2 text-right">รวม / Total</th>
             </tr>
           </thead>
           <tbody>
@@ -971,8 +977,8 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
                   <td className="py-1.5 px-2 font-bold border-r border-neutral-300 whitespace-nowrap">
                     {r.bill.formatted_room}
                   </td>
-                  <td className="py-1.5 px-2 text-center font-mono border-r border-neutral-300 whitespace-nowrap text-[11.5px]">
-                    {r.bill.prev_meter}➔{r.bill.curr_meter} ({r.bill.units_used} น.)
+                  <td className="py-1.5 px-2 text-center font-mono border-r border-neutral-300 whitespace-nowrap text-[11px]">
+                    {r.bill.prev_meter}➔{r.bill.curr_meter} ({r.bill.units_used} น./u)
                   </td>
                   <td className="py-1.5 px-2 text-right font-mono border-r border-neutral-300 whitespace-nowrap">
                     {fmtAmt(r.waterAndWaste)}
@@ -994,7 +1000,7 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
                 {r.subNotes.length > 0 && (
                   <tr className="border-b border-neutral-300 bg-neutral-50 text-[10.5px] text-neutral-800">
                     <td colSpan={6} className="py-0.5 px-3">
-                      ↳ ห้อง {r.bill.formatted_room}: {r.subNotes.join(' | ')}
+                      ↳ ห้อง / Room {r.bill.formatted_room}: {r.subNotes.join(' | ')}
                     </td>
                   </tr>
                 )}
@@ -1026,10 +1032,10 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
         <div className="bg-white border border-black rounded text-black px-3 py-2 mb-1.5">
           <div className="border-b border-black pb-1.5 mb-1.5 flex flex-wrap justify-between items-baseline gap-2 text-[13.5px]">
             <div>
-              <span className="font-bold">โอนเงิน: {displayBankName}</span>
+              <span className="font-bold">โอนเงิน / Transfer: {displayBankName}</span>
               <span className="font-mono font-black text-[18px] tracking-wide ml-1.5">{bankAccNo}</span>
             </div>
-            <div className="font-bold text-[12.5px]">ชื่อบัญชี: {bankAccName}</div>
+            <div className="font-bold text-[12.5px]">ชื่อบัญชี / A/C Name: {bankAccName}</div>
           </div>
 
           <div className="flex items-center gap-3">
