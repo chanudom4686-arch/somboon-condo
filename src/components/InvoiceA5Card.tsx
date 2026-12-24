@@ -1,7 +1,7 @@
 'use client';
 
 // A5 / Portrait (4-per-A4) Invoice Image Card Renderer (Single Room & Multi-Room Consolidated) for LINE OA
-// Version 1.2 - Full Bilingual (TH/EN) Labels for Consolidated Multi-Room Portrait & Landscape Invoice Images
+// Version 1.3 - Bilingual (TH/EN) Copy-Friendly Invoice Caption Text
 
 import React from 'react';
 import { BillCalculationResult, CondoConfig, MeterLog, Room } from '@/types/condo';
@@ -77,21 +77,23 @@ export function buildInvoiceCaptionText(params: {
   const bankAccNo = config.BANK_ACCOUNT_NO || '146-8-19743-6';
   const bankAccName = config.BANK_ACCOUNT_NAME || config.CONDO_NAME || 'นิติบุคคลอาคารชุด สมบูรณ์คอนโดทาวน์';
   const roomLine = isConsolidated
-    ? `รวม ${roomLabels.length} ห้อง (${roomLabels.join(', ')})`
-    : `ห้อง ${roomLabels[0] || '-'}`;
+    ? `รวม ${roomLabels.length} ห้อง / ${roomLabels.length} Rooms (${roomLabels.join(', ')})`
+    : `ห้อง / Room ${roomLabels[0] || '-'}`;
 
   const lines = [
-    `🧾 ใบแจ้งหนี้รอบ ${period} | ${roomLine}${isConsolidated && ownerName ? ` (${ownerName})` : ''}`,
-    `💰 ยอดรวมที่ต้องชำระ: ${fmtAmt(totalDue)} บาท (ครบกำหนด ${dueDate})`,
+    `🧾 ใบแจ้งหนี้ / Invoice (${period}) | ${roomLine}${isConsolidated && ownerName ? ` (${ownerName})` : ''}`,
+    `💰 ยอดรวมที่ต้องชำระ / Total Due: ${fmtAmt(totalDue)} บาท (THB)`,
+    `📅 ครบกำหนดชำระ / Due Date: ${dueDate}`,
   ];
   if (updatedTotalNote) {
     lines.push(updatedTotalNote);
   }
   lines.push(
     `🏦 ${displayBankName}`,
-    `เลขบัญชี: ${bankAccNo}`,
-    `ชื่อบัญชี: ${bankAccName}`,
-    `📲 โอนเงินแล้วส่งรูปสลิปในแชทนี้ได้เลยนะคะ 🙏`
+    `เลขบัญชี / A/C No.: ${bankAccNo}`,
+    `ชื่อบัญชี / A/C Name: ${bankAccName}`,
+    `📲 โอนเงินแล้วส่งรูปสลิปในแชทนี้ได้เลยนะคะ 🙏`,
+    `Please send your transfer slip in this chat after payment.`
   );
   if (pendingNote) {
     lines.push('', pendingNote);

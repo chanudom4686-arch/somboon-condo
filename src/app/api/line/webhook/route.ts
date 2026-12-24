@@ -1,7 +1,7 @@
 // LINE OA Webhook Handler with Multi-Room Comma-Separated 3-Step Registration (e.g. "001,002"),
 // Multi-Room Bill/Receipt/Statement Support, Bilingual (TH/EN) Commands, Follow Event Welcome,
 // and Admin Working Hours (12.00 - 24.00)
-// Version 2.31 - Reply with A5 Invoice PNG + Short Copy-Friendly Caption (Single & Consolidated Multi-Room) on "ดูบิล" with Live Total Freshness Check
+// Version 2.32 - Bilingual (TH/EN) Copy-Friendly Invoice Image Caption on "ดูบิล"
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
@@ -118,21 +118,25 @@ function buildWebhookInvoiceCaption(params: {
   const bankAccNo = config.BANK_ACCOUNT_NO || '146-8-19743-6';
   const bankAccName = config.BANK_ACCOUNT_NAME || condoName;
   const roomLine = isConsolidated
-    ? `รวม ${roomLabels.length} ห้อง (${roomLabels.join(', ')})`
-    : `ห้อง ${roomLabels[0] || '-'}`;
+    ? `รวม ${roomLabels.length} ห้อง / ${roomLabels.length} Rooms (${roomLabels.join(', ')})`
+    : `ห้อง / Room ${roomLabels[0] || '-'}`;
 
   const lines = [
-    `🧾 ใบแจ้งหนี้รอบ ${period} | ${roomLine}${isConsolidated && ownerName ? ` (${ownerName})` : ''}`,
-    `💰 ยอดรวมที่ต้องชำระ: ${fmt(liveTotal)} บาท (ครบกำหนดวันที่ ${dueDay})`,
+    `🧾 ใบแจ้งหนี้ / Invoice (${period}) | ${roomLine}${isConsolidated && ownerName ? ` (${ownerName})` : ''}`,
+    `💰 ยอดรวมที่ต้องชำระ / Total Due: ${fmt(liveTotal)} บาท (THB)`,
+    `📅 ครบกำหนดชำระ / Due Date: วันที่ ${dueDay} (${formatOrdinalEn(dueDay)})`,
   ];
   if (storedTotal !== undefined && Math.abs(liveTotal - storedTotal) > 0.5) {
-    lines.push(`⚠️ อัปเดตยอดล่าสุด ณ วันนี้ (รวมค่าปรับ/ยอดชำระล่าสุด): ${fmt(liveTotal)} บาท`);
+    lines.push(
+      `⚠️ อัปเดตยอดล่าสุด ณ วันนี้ / Updated Total Today: ${fmt(liveTotal)} บาท (THB)`
+    );
   }
   lines.push(
     `🏦 ${displayBankName}`,
-    `เลขบัญชี: ${bankAccNo}`,
-    `ชื่อบัญชี: ${bankAccName}`,
-    `📲 โอนเงินแล้วส่งรูปสลิปในแชทนี้ได้เลยนะคะ 🙏`
+    `เลขบัญชี / A/C No.: ${bankAccNo}`,
+    `ชื่อบัญชี / A/C Name: ${bankAccName}`,
+    `📲 โอนเงินแล้วส่งรูปสลิปในแชทนี้ได้เลยนะคะ 🙏`,
+    `Please send your transfer slip in this chat after payment.`
   );
   if (pendingNote) {
     lines.push('', pendingNote);
