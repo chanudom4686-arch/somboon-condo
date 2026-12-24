@@ -1,5 +1,5 @@
 // Helper utilities for LINE OA System Messages (Multi-bubble, Image, and PDF support)
-// Version 2.27 - 21 System Message Studio Templates across Onboarding, Billing, and Resident Services (100% Wired)
+// Version 2.28 - Separated Bilingual (TH/EN) Receipt Delivery Caption with Dedicated TH/EN Method, Date, and Status Tags
 
 export type LineMessageBubbleType = 'text' | 'image' | 'pdf';
 
@@ -253,7 +253,29 @@ export const DEFAULT_LINE_TEMPLATES: Record<string, LineTemplateDefinition> = {
       {
         id: '1',
         type: 'text',
-        text: `🧾 ใบเสร็จรับเงินค่าใช้จ่ายส่วนกลางและค่าน้ำประปา\nOfficial Receipt - {condo_name}\n\n🏠 ห้องชุด / Room: {room_no}\n📅 รอบบิล / Period: {period}\n🔢 เลขที่ใบเสร็จ / Receipt No: {receipt_no}\n💰 ยอดที่ชำระแล้ว / Amount Paid: {paid_amount} บาท (THB) ({payment_method})\n📆 วันที่บันทึกชำระ / Date: {payment_date}{partial_note}\n\nขอบพระคุณที่ชำระค่าใช้จ่ายตรงเวลาครับ 🙏\nThank you for your prompt payment.`,
+        text: `🧾 ใบเสร็จรับเงิน สมบูรณ์คอนโดทาวน์
+
+ห้อง: {room_no}
+รอบบิล: {period}
+เลขที่ใบเสร็จ: {receipt_no}
+ยอดที่ชำระแล้ว: {paid_amount} บาท
+ช่องทางการชำระ: {payment_method_th}
+วันที่บันทึกชำระ: {payment_date_th}
+สถานะการชำระ: {payment_status_th}
+ขอบพระคุณที่ชำระค่าใช้จ่ายค่ะ 🙏
+
+──────────
+
+🧾 Official Receipt (Common Fee & Water Supply) 🏢 Somboon Condo Town
+
+Room: {room_no}
+Period: {period}
+Receipt No.: {receipt_no}
+Amount Paid: {paid_amount} THB
+Payment Method: {payment_method_en}
+Date Recorded: {payment_date_en}
+Payment Status: {payment_status_en}
+Thank you for your payment! 🙏`,
       },
     ],
     allowedTags: [
@@ -261,9 +283,15 @@ export const DEFAULT_LINE_TEMPLATES: Record<string, LineTemplateDefinition> = {
       { tag: '{period}', label: 'รอบบิล', desc: '2026-12' },
       { tag: '{receipt_no}', label: 'เลขที่ใบเสร็จ', desc: '674/001-2026-12-R1' },
       { tag: '{paid_amount}', label: 'ยอดเงินที่ชำระ', desc: '380.00' },
-      { tag: '{payment_date}', label: 'วันที่ชำระ', desc: '05/12/2569' },
-      { tag: '{payment_method}', label: 'ช่องทางชำระ', desc: 'โอนเงิน' },
-      { tag: '{partial_note}', label: 'หมายเหตุชำระบางส่วน', desc: 'คงเหลือค้างชำระ 300 บ.' },
+      { tag: '{payment_date_th}', label: 'วันที่ชำระ (ไทย)', desc: '24/12/2569' },
+      { tag: '{payment_date_en}', label: 'วันที่ชำระ (อังกฤษ)', desc: '24/12/2026' },
+      { tag: '{payment_method_th}', label: 'ช่องทางชำระ (ไทย)', desc: 'โอนเงิน / เงินสด' },
+      { tag: '{payment_method_en}', label: 'ช่องทางชำระ (อังกฤษ)', desc: 'Bank Transfer / Cash' },
+      { tag: '{payment_status_th}', label: 'สถานะการชำระ (ไทย)', desc: '✅ ชำระครบแล้ว' },
+      { tag: '{payment_status_en}', label: 'สถานะการชำระ (อังกฤษ)', desc: '✅ Paid in Full' },
+      { tag: '{payment_date}', label: 'วันที่ชำระ (เดิม)', desc: '24/12/2569' },
+      { tag: '{payment_method}', label: 'ช่องทางชำระ (เดิม)', desc: 'โอนเงิน' },
+      { tag: '{partial_note}', label: 'หมายเหตุชำระบางส่วน (เดิม)', desc: 'คงเหลือค้างชำระ 300 บ.' },
       { tag: '{condo_name}', label: 'ชื่อคอนโด', desc: 'สมบูรณ์คอนโดทาวน์' },
     ],
   },

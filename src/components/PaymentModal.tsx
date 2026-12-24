@@ -1,7 +1,7 @@
 'use client';
 
 // Payment Recording Modal & Automatic Receipt Launcher with LINE Receipt Image Push
-// Version 2.8 - Cutoff-time-aware past due check & paidAmount-aware 2% compound suggested late fee
+// Version 2.9 - Pass Separate TH/EN Payment Method, Date, and Status to Receipt Delivery Caption
 
 import React, { useState, useRef } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
@@ -324,11 +324,25 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         .eq('room_no', room.room_no);
 
       // 5. Call LINE Push API using Studio Receipt Caption Template
-      const paidDateStr = successReceipt?.paidTimestamp
-        ? new Date(successReceipt.paidTimestamp).toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' })
-        : new Date().toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' });
+      const paidDateObj = successReceipt?.paidTimestamp
+        ? new Date(successReceipt.paidTimestamp)
+        : new Date();
+      const paidDateTh = paidDateObj.toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' });
+      const paidDateEn = paidDateObj.toLocaleDateString('en-GB', { timeZone: 'Asia/Bangkok' });
+      const isCash = paymentMethod === 'เงินสด';
+      const paymentMethodTh = isCash ? 'เงินสด' : 'โอนเงิน';
+      const paymentMethodEn = isCash ? 'Cash' : 'Bank Transfer';
+      const remStr = successReceipt?.isPartial
+        ? successReceipt.remainingAfter.toLocaleString('th-TH', { minimumFractionDigits: 2 })
+        : '';
+      const paymentStatusTh = successReceipt?.isPartial
+        ? `🟡 ชำระบางส่วน (คงเหลือค้างชำระ ${remStr} บาท)`
+        : '✅ ชำระครบแล้ว';
+      const paymentStatusEn = successReceipt?.isPartial
+        ? `🟡 Partial Payment (Remaining: ${remStr} THB)`
+        : '✅ Paid in Full';
       const partialNoteText = successReceipt?.isPartial
-        ? `\n🟡 ชำระบางส่วน • คงเหลือค้างชำระ / Remaining: ${successReceipt.remainingAfter.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท / THB`
+        ? `\n🟡 ชำระบางส่วน • คงเหลือค้างชำระ / Remaining: ${remStr} บาท / THB`
         : '';
       const receiptCaptionText = renderTemplatePrimaryText(
         config.LINE_RECEIPT_CAPTION,
@@ -339,8 +353,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           period,
           receipt_no: successReceipt?.receiptNo || `${formatRoomNo(room.room_no)}-${period}-R1`,
           paid_amount: amount.toLocaleString('th-TH', { minimumFractionDigits: 2 }),
-          payment_date: paidDateStr,
+          payment_date: paidDateTh,
+          payment_date_th: paidDateTh,
+          payment_date_en: paidDateEn,
           payment_method: paymentMethod,
+          payment_method_th: paymentMethodTh,
+          payment_method_en: paymentMethodEn,
+          payment_status_th: paymentStatusTh,
+          payment_status_en: paymentStatusEn,
           partial_note: partialNoteText,
         }
       );

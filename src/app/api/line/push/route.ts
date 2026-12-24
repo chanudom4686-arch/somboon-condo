@@ -1,5 +1,5 @@
 // LINE OA Push Notification API for Single Room or Selected Batch of Rooms
-// Version 2.31 - Support mode: 'invoice_image' for A5 Invoice PNG + Short Copy-Friendly Caption Push
+// Version 2.32 - Pass Separate TH/EN Receipt Caption Variables in receipt_image Fallback
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
@@ -101,6 +101,13 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: `ห้อง ${formatRoomNo(targetRoomNo)} ยังไม่ได้ลงทะเบียน LINE หรือไม่มี LINE User ID` }, { status: 400 });
       }
 
+      const nowObj = new Date();
+      const paidDateTh = nowObj.toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' });
+      const paidDateEn = nowObj.toLocaleDateString('en-GB', { timeZone: 'Asia/Bangkok' });
+      const isCash = body.paymentMethod === 'cash' || body.paymentMethod === 'เงินสด';
+      const paymentMethodTh = isCash ? 'เงินสด' : 'โอนเงิน';
+      const paymentMethodEn = isCash ? 'Cash' : 'Bank Transfer';
+
       const fallbackCaption = renderTemplatePrimaryText(
         config.LINE_RECEIPT_CAPTION,
         DEFAULT_LINE_TEMPLATES.LINE_RECEIPT_CAPTION.defaultBubbles,
@@ -110,8 +117,14 @@ export async function POST(req: NextRequest) {
           period: activePeriod,
           receipt_no: body.receiptNo || `${formatRoomNo(targetRoomNo)}-${activePeriod}-R1`,
           paid_amount: body.paidAmount || '-',
-          payment_date: new Date().toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' }),
+          payment_date: paidDateTh,
+          payment_date_th: paidDateTh,
+          payment_date_en: paidDateEn,
           payment_method: body.paymentMethod || '-',
+          payment_method_th: paymentMethodTh,
+          payment_method_en: paymentMethodEn,
+          payment_status_th: '✅ ชำระครบแล้ว',
+          payment_status_en: '✅ Paid in Full',
           partial_note: '',
         }
       );

@@ -1,7 +1,7 @@
 'use client';
 
 // Batch Receipt Image Generator & LINE Push Modal
-// Version 2.7 - Supports Smart Unsent-only Filtering, Bilingual Receipt Image Generation & Real-time Progress Tracking
+// Version 2.8 - Pass Separate TH/EN Payment Method, Date, and Status to Receipt Delivery Caption
 
 import React, { useState, useRef } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
@@ -187,9 +187,12 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
           .eq('room_no', targetRoom.room_no);
 
         // 5. Call LINE Push API using Studio Receipt Caption Template
-        const paidDateStr = log?.paid_timestamp
-          ? new Date(log.paid_timestamp).toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' })
-          : new Date().toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' });
+        const isCash = log?.paid_type === 'cash' || log?.paid_type === 'เงินสด';
+        const paymentMethodTh = isCash ? 'เงินสด' : 'โอนเงิน';
+        const paymentMethodEn = isCash ? 'Cash' : 'Bank Transfer';
+        const paidDateObj = log?.paid_timestamp ? new Date(log.paid_timestamp) : new Date();
+        const paidDateTh = paidDateObj.toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' });
+        const paidDateEn = paidDateObj.toLocaleDateString('en-GB', { timeZone: 'Asia/Bangkok' });
         const receiptCaptionText = renderTemplatePrimaryText(
           config.LINE_RECEIPT_CAPTION,
           DEFAULT_LINE_TEMPLATES.LINE_RECEIPT_CAPTION.defaultBubbles,
@@ -199,8 +202,14 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
             period,
             receipt_no: receiptNo,
             paid_amount: bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 }),
-            payment_date: paidDateStr,
+            payment_date: paidDateTh,
+            payment_date_th: paidDateTh,
+            payment_date_en: paidDateEn,
             payment_method: paidMethod,
+            payment_method_th: paymentMethodTh,
+            payment_method_en: paymentMethodEn,
+            payment_status_th: '✅ ชำระครบแล้ว',
+            payment_status_en: '✅ Paid in Full',
             partial_note: '',
           }
         );
