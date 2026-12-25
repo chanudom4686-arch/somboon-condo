@@ -1,11 +1,12 @@
 'use client';
 
 // A5 / Portrait (4-per-A4) Invoice Image Card Renderer (Single Room & Multi-Room Consolidated) for LINE OA
-// Version 1.3 - Bilingual (TH/EN) Copy-Friendly Invoice Caption Text
+// Version 1.4 - Render Mode A Invoice Captions Directly From System Message Studio (LINE_BILL_SINGLE_PUSH & LINE_BILL_MULTI_ROOM)
 
 import React from 'react';
 import { BillCalculationResult, CondoConfig, MeterLog, Room } from '@/types/condo';
 import { getLogPaymentSummary, getPrintableCustomItems, PriorUnpaidSummary } from '@/utils/billing';
+import { DEFAULT_LINE_TEMPLATES, renderTemplatePrimaryText } from '@/utils/lineTemplates';
 import {
   DEFAULT_INVOICE_FOOTER_NOTE,
   DEFAULT_LINE_QR_NOTE,
@@ -75,26 +76,47 @@ export function buildInvoiceCaptionText(params: {
   } = params;
   const displayBankName = formatBankNameBilingual(config.BANK_NAME || 'ธนาคารกสิกรไทย');
   const bankAccNo = config.BANK_ACCOUNT_NO || '146-8-19743-6';
-  const bankAccName = config.BANK_ACCOUNT_NAME || config.CONDO_NAME || 'นิติบุคคลอาคารชุด สมบูรณ์คอนโดทาวน์';
-  const roomLine = isConsolidated
-    ? `รวม ${roomLabels.length} ห้อง / ${roomLabels.length} Rooms (${roomLabels.join(', ')})`
-    : `ห้อง / Room ${roomLabels[0] || '-'}`;
+  const condoName = config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์ (674)';
+  const bankAccName = config.BANK_ACCOUNT_NAME || condoName;
 
-  const lines = [
-    `🧾 ใบแจ้งหนี้ / Invoice (${period}) | ${roomLine}${isConsolidated && ownerName ? ` (${ownerName})` : ''}`,
-    `💰 ยอดรวมที่ต้องชำระ / Total Due: ${fmtAmt(totalDue)} บาท (THB)`,
-    `📅 ครบกำหนดชำระ / Due Date: ${dueDate}`,
-  ];
+  const baseCaption = isConsolidated
+    ? renderTemplatePrimaryText(
+        config.LINE_BILL_MULTI_ROOM,
+        DEFAULT_LINE_TEMPLATES.LINE_BILL_MULTI_ROOM.defaultBubbles,
+        {
+          condo_name: condoName,
+          owner_name: ownerName || 'ท่านเจ้าของร่วม',
+          period,
+          room_count: String(roomLabels.length),
+          room_list: roomLabels.join(', '),
+          room_blocks: '',
+          total_all_rooms: fmtAmt(totalDue),
+          due_date: dueDate,
+          bank_name: displayBankName,
+          bank_account_no: bankAccNo,
+          bank_account_name: bankAccName,
+        }
+      )
+    : renderTemplatePrimaryText(
+        config.LINE_BILL_SINGLE_PUSH,
+        DEFAULT_LINE_TEMPLATES.LINE_BILL_SINGLE_PUSH.defaultBubbles,
+        {
+          condo_name: condoName,
+          owner_name: ownerName || 'ท่านเจ้าของร่วม',
+          period,
+          room_no: roomLabels[0] || '-',
+          total_due: fmtAmt(totalDue),
+          due_date: dueDate,
+          bank_name: displayBankName,
+          bank_account_no: bankAccNo,
+          bank_account_name: bankAccName,
+        }
+      );
+
+  const lines = [baseCaption.trim()];
   if (updatedTotalNote) {
     lines.push(updatedTotalNote);
   }
-  lines.push(
-    `🏦 ${displayBankName}`,
-    `เลขบัญชี / A/C No.: ${bankAccNo}`,
-    `ชื่อบัญชี / A/C Name: ${bankAccName}`,
-    `📲 โอนเงินแล้วส่งรูปสลิปในแชทนี้ได้เลยนะคะ 🙏`,
-    `Please send your transfer slip in this chat after payment.`
-  );
   if (pendingNote) {
     lines.push('', pendingNote);
   }

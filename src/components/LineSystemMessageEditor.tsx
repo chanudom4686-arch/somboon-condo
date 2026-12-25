@@ -1,7 +1,7 @@
 'use client';
 
 // LINE OA System Messages Editor with Multi-Bubble, Image & PDF Document Support
-// Version 2.28 - Highlight Templates Managed by Keyword Rules with 1-Click Jump to Keywords Tab
+// Version 2.29 - Hide Keyword-Managed Templates From Studio List & Full Live Preview Tag Replacement
 
 import React, { useState, useRef, useMemo } from 'react';
 import { CondoConfig } from '@/types/condo';
@@ -35,11 +35,14 @@ export const LineSystemMessageEditor: React.FC<LineSystemMessageEditorProps> = (
   const supabase = createClient();
   const condoName = config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์ (674)';
 
-  const templateKeys = Object.keys(DEFAULT_LINE_TEMPLATES);
+  const templateKeys = useMemo(
+    () => Object.keys(DEFAULT_LINE_TEMPLATES).filter((k) => !KEYWORD_MANAGED_KEYS.has(k)),
+    []
+  );
 
   // Active selected template key
   const [selectedKey, setSelectedKey] = useState<string>(templateKeys[0]);
-  const [categoryFilter, setCategoryFilter] = useState<'all' | 'registration' | 'billing' | 'info'>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'registration' | 'billing'>('all');
   const [templateSearch, setTemplateSearch] = useState('');
 
   const filteredTemplateKeys = useMemo(() => {
@@ -336,19 +339,23 @@ export const LineSystemMessageEditor: React.FC<LineSystemMessageEditorProps> = (
                     : 'hover:bg-slate-200/70 text-slate-600'
                 }`}
               >
-                🧾 บิล & สลิปโอน ({templateKeys.filter((k) => DEFAULT_LINE_TEMPLATES[k]?.category === 'billing').length})
+                🧾 บิล &amp; สลิปโอน ({templateKeys.filter((k) => DEFAULT_LINE_TEMPLATES[k]?.category === 'billing').length})
               </button>
-              <button
-                type="button"
-                onClick={() => setCategoryFilter('info')}
-                className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
-                  categoryFilter === 'info'
-                    ? 'bg-white text-emerald-700 shadow-xs'
-                    : 'hover:bg-slate-200/70 text-slate-600'
-                }`}
-              >
-                ℹ️ บริการ & ข้อมูล ({templateKeys.filter((k) => DEFAULT_LINE_TEMPLATES[k]?.category === 'info').length})
-              </button>
+            </div>
+
+            <div className="bg-amber-50/80 border border-amber-200 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-950">
+              <span>
+                ℹ️ ข้อความ <b>เมนู / เลขบัญชี / ติดต่อแอดมิน / เงินระดมทุน</b> ย้ายไปจัดการที่ <b>ส่วนที่ 2: คีย์เวิร์ด</b> แล้ว (แก้ตรงนั้นมีผลทันที)
+              </span>
+              {onGoToKeywords && (
+                <button
+                  type="button"
+                  onClick={onGoToKeywords}
+                  className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[10.5px] cursor-pointer shrink-0"
+                >
+                  ⚙️ ไปที่ส่วนที่ 2: คีย์เวิร์ด ➔
+                </button>
+              )}
             </div>
 
             {/* Template Buttons Grid */}
@@ -789,13 +796,47 @@ export const LineSystemMessageEditor: React.FC<LineSystemMessageEditorProps> = (
                   <div className="space-y-2">
                     {currentBubbles.map((b, bIdx) => {
                       if (b.type === 'text') {
-                        // Replace tags with sample mock values
+                        // Replace tags with sample mock values matching live config
+                        const sampleBankName = config.BANK_NAME || 'ธนาคารกสิกรไทย (Kasikornbank)';
+                        const sampleBankAcc = config.BANK_ACCOUNT_NO || '146-8-19743-6';
+                        const sampleBankAccName = config.BANK_ACCOUNT_NAME || condoName;
+                        const samplePeriod = config.CURRENT_BILLING_PERIOD || '2027-01';
+                        const sampleDueDay = config.BILL_DUE_DAY || '10';
+                        const sampleCycleDay = config.BILL_CYCLE_START_DAY || '29';
                         const rendered = (b.text || '')
                           .replace(/\{condo_name\}/g, condoName)
-                          .replace(/\{room_no\}/g, '674/64-65')
+                          .replace(/\{room_no\}/g, '674/001')
+                          .replace(/\{room_list\}/g, '674/101, 674/102, 674/103')
+                          .replace(/\{room_count\}/g, '3')
+                          .replace(/\{room_blocks\}/g, '')
                           .replace(/\{owner_name\}/g, 'สมศักดิ์ ชัยชนะ')
                           .replace(/\{masked_phone\}/g, '089-xxx-6273')
-                          .replace(/\{admin_hours\}/g, '12.00 - 24.00 น.');
+                          .replace(/\{phone\}/g, '089-xxx-6273')
+                          .replace(/\{admin_hours\}/g, '12.00 - 24.00 น.')
+                          .replace(/\{period\}/g, samplePeriod)
+                          .replace(/\{pending_period\}/g, samplePeriod)
+                          .replace(/\{due_date\}/g, `${String(sampleDueDay).padStart(2, '0')}/01/2027`)
+                          .replace(/\{total_due\}/g, '980.00')
+                          .replace(/\{total_all_rooms\}/g, '1,440.00')
+                          .replace(/\{bank_name\}/g, sampleBankName)
+                          .replace(/\{bank_account_no\}/g, sampleBankAcc)
+                          .replace(/\{bank_account_name\}/g, sampleBankAccName)
+                          .replace(/\{receipt_no\}/g, `674/001-${samplePeriod}-R1`)
+                          .replace(/\{paid_amount\}/g, '980.00')
+                          .replace(/\{payment_date_th\}/g, '25/12/2569')
+                          .replace(/\{payment_date_en\}/g, '25/12/2026')
+                          .replace(/\{payment_date\}/g, '25/12/2569')
+                          .replace(/\{paid_date_th\}/g, '25/12/2569')
+                          .replace(/\{paid_date_en\}/g, '25/12/2026')
+                          .replace(/\{payment_method_th\}/g, 'โอนเงิน')
+                          .replace(/\{payment_method_en\}/g, 'Bank Transfer')
+                          .replace(/\{payment_method\}/g, 'โอนเงิน')
+                          .replace(/\{payment_status_th\}/g, '✅ ชำระครบแล้ว')
+                          .replace(/\{payment_status_en\}/g, '✅ Paid in Full')
+                          .replace(/\{partial_note\}/g, '')
+                          .replace(/\{bill_cycle_day\}/g, sampleCycleDay)
+                          .replace(/\{bill_cycle_day_en\}/g, `${sampleCycleDay}th`)
+                          .replace(/\{days_late\}/g, '3');
 
                         if (!rendered.trim()) {
                           return (

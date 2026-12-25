@@ -1,7 +1,7 @@
 // LINE OA Webhook Handler with Multi-Room Comma-Separated 3-Step Registration (e.g. "001,002"),
 // Multi-Room Bill/Receipt/Statement Support, Bilingual (TH/EN) Commands, Follow Event Welcome,
 // and Admin Working Hours (12.00 - 24.00)
-// Version 2.33 - Remove Studio Override (Keywords Source of Truth), Paid-Bill Confirmation + Receipt Image on "ดูบิล", and Upgraded Bilingual "ใบเสร็จ"
+// Version 2.34 - Read Live Image Captions, Paid Confirmation, and Pending Verification Messages From System Message Studio
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
@@ -120,27 +120,48 @@ function buildWebhookInvoiceCaption(params: {
   const displayBankName = formatBankNameBilingualWebhook(config.BANK_NAME || 'ธนาคารกสิกรไทย');
   const bankAccNo = config.BANK_ACCOUNT_NO || '146-8-19743-6';
   const bankAccName = config.BANK_ACCOUNT_NAME || condoName;
-  const roomLine = isConsolidated
-    ? `รวม ${roomLabels.length} ห้อง / ${roomLabels.length} Rooms (${roomLabels.join(', ')})`
-    : `ห้อง / Room ${roomLabels[0] || '-'}`;
+  const dueDateDisplay = `วันที่ ${dueDay} (${formatOrdinalEn(dueDay)})`;
 
-  const lines = [
-    `🧾 ใบแจ้งหนี้ / Invoice (${period}) | ${roomLine}${isConsolidated && ownerName ? ` (${ownerName})` : ''}`,
-    `💰 ยอดรวมที่ต้องชำระ / Total Due: ${fmt(liveTotal)} บาท (THB)`,
-    `📅 ครบกำหนดชำระ / Due Date: วันที่ ${dueDay} (${formatOrdinalEn(dueDay)})`,
-  ];
+  const baseCaption = isConsolidated
+    ? renderTemplatePrimaryText(
+        config.LINE_BILL_MULTI_ROOM,
+        DEFAULT_LINE_TEMPLATES.LINE_BILL_MULTI_ROOM.defaultBubbles,
+        {
+          condo_name: condoName,
+          owner_name: ownerName || 'ท่านเจ้าของร่วม',
+          period,
+          room_count: String(roomLabels.length),
+          room_list: roomLabels.join(', '),
+          room_blocks: '',
+          total_all_rooms: fmt(liveTotal),
+          due_date: dueDateDisplay,
+          bank_name: displayBankName,
+          bank_account_no: bankAccNo,
+          bank_account_name: bankAccName,
+        }
+      )
+    : renderTemplatePrimaryText(
+        config.LINE_BILL_SINGLE_PUSH,
+        DEFAULT_LINE_TEMPLATES.LINE_BILL_SINGLE_PUSH.defaultBubbles,
+        {
+          condo_name: condoName,
+          owner_name: ownerName || 'ท่านเจ้าของร่วม',
+          period,
+          room_no: roomLabels[0] || '-',
+          total_due: fmt(liveTotal),
+          due_date: dueDateDisplay,
+          bank_name: displayBankName,
+          bank_account_no: bankAccNo,
+          bank_account_name: bankAccName,
+        }
+      );
+
+  const lines = [baseCaption.trim()];
   if (storedTotal !== undefined && Math.abs(liveTotal - storedTotal) > 0.5) {
     lines.push(
       `⚠️ อัปเดตยอดล่าสุด ณ วันนี้ / Updated Total Today: ${fmt(liveTotal)} บาท (THB)`
     );
   }
-  lines.push(
-    `🏦 ${displayBankName}`,
-    `เลขบัญชี / A/C No.: ${bankAccNo}`,
-    `ชื่อบัญชี / A/C Name: ${bankAccName}`,
-    `📲 โอนเงินแล้วส่งรูปสลิปในแชทนี้ได้เลยนะคะ 🙏`,
-    `Please send your transfer slip in this chat after payment.`
-  );
   if (pendingNote) {
     lines.push('', pendingNote);
   }
@@ -1401,30 +1422,32 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                 `⏳ Your new bill (${calc.pendingPeriod}) is currently under additional meter verification by the juristic office. Please wait for confirmation. 🙏`,
               ].join('\n');
             }
-            return [
-              `✅ ห้อง ${calc.roomNoFormatted} ชำระค่าใช้จ่ายรอบ ${calc.displayPeriod} เรียบร้อยแล้วค่ะ (ไม่มียอดค้างชำระ)`,
-              `⏳ บิลรอบใหม่ (${calc.pendingPeriod}) อยู่ระหว่างนิติบุคคลตรวจสอบความถูกต้องของมิเตอร์ จะเปิดแจ้งบิลอย่างเป็นทางการในวันที่ ${billCycleStartDay} นี้นะคะ 🙏`,
-              `(สามารถพิมพ์ "ใบเสร็จ" เพื่อดูใบเสร็จรอบ ${calc.displayPeriod} ได้ค่ะ)`,
-              '',
-              `✅ Room ${calc.roomNoFormatted} has paid the ${calc.displayPeriod} bill in full (no balance due).`,
-              `⏳ The new bill (${calc.pendingPeriod}) is under meter verification and will be officially issued on the ${formatOrdinalEn(billCycleStartDay)}. 🙏`,
-            ].join('\n');
+            return renderTemplatePrimaryText(
+              config.LINE_BILL_PENDING_VERIFY,
+              DEFAULT_LINE_TEMPLATES.LINE_BILL_PENDING_VERIFY.defaultBubbles,
+              {
+                condo_name: condoName,
+                room_no: calc.roomNoFormatted,
+                period: calc.displayPeriod,
+                pending_period: calc.pendingPeriod,
+                bill_cycle_day: billCycleStartDay,
+                bill_cycle_day_en: formatOrdinalEn(billCycleStartDay),
+              }
+            );
           };
 
           const buildAlreadyPaidBillMessage = (calc: (typeof roomCalculations)[0]) =>
-            [
-              `✅ ห้อง ${calc.roomNoFormatted} ชำระค่าใช้จ่ายรอบ ${calc.displayPeriod} เรียบร้อยแล้วค่ะ (ไม่มียอดค้างชำระ)`,
-              calc.paidDateTh !== '-' ? `📆 วันที่บันทึกชำระ: ${calc.paidDateTh}` : '',
-              `🧾 ขอบพระคุณที่ชำระค่าใช้จ่ายค่ะ 🙏 (พิมพ์ "ใบเสร็จ" เพื่อดูใบเสร็จรับเงินได้ทุกเมื่อค่ะ)`,
-              '',
-              '──────────',
-              '',
-              `✅ Room ${calc.roomNoFormatted} has already paid the ${calc.displayPeriod} bill in full (no balance due).`,
-              calc.paidDateEn !== '-' ? `📆 Date Recorded: ${calc.paidDateEn}` : '',
-              `🧾 Thank you for your payment! 🙏 (Type "receipt" anytime to view your receipt.)`,
-            ]
-              .filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''))
-              .join('\n');
+            renderTemplatePrimaryText(
+              config.LINE_BILL_ALREADY_PAID,
+              DEFAULT_LINE_TEMPLATES.LINE_BILL_ALREADY_PAID.defaultBubbles,
+              {
+                condo_name: condoName,
+                room_no: calc.roomNoFormatted,
+                period: calc.displayPeriod,
+                paid_date_th: calc.paidDateTh,
+                paid_date_en: calc.paidDateEn,
+              }
+            );
 
           const buildUnpaidPendingFootnote = (
             pendingReason: 'building_locked' | 'room_unverified',
@@ -1804,15 +1827,16 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                   );
                   const multiRoomMessages = buildLineMessagesFromBubbles(multiRoomStudioBubbles, {
                     room_count: String(roomCalculations.length),
+                    room_list: roomCalculations.map((c) => c.roomNoFormatted).join(', '),
                     period: multiDisplayPeriod,
                     condo_name: condoName,
                     owner_name: consolidatedOwnerName,
-                    room_blocks: roomBlocks.join('\n\n'),
+                    room_blocks: roomBlocks.join('\n\n') + '\n━━━━━━━━━━━━━━\n',
                     total_all_rooms: consolidatedTotalAmount.toLocaleString('th-TH', {
                       minimumFractionDigits: 2,
                     }),
                     due_date: dueDay,
-                    bank_name: config.BANK_NAME || 'กสิกรไทย',
+                    bank_name: formatBankNameBilingualWebhook(config.BANK_NAME || 'กสิกรไทย'),
                     bank_account_no: config.BANK_ACCOUNT_NO || '-',
                     bank_account_name: config.BANK_ACCOUNT_NAME || condoName,
                     bank_info: bankInfoText,
