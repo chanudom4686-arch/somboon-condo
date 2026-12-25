@@ -1,7 +1,7 @@
 // LINE OA Webhook Handler with Multi-Room Comma-Separated 3-Step Registration (e.g. "001,002"),
 // Multi-Room Bill/Receipt/Statement Support, Bilingual (TH/EN) Commands, Follow Event Welcome,
 // and Admin Working Hours (12.00 - 24.00)
-// Version 2.34 - Read Live Image Captions, Paid Confirmation, and Pending Verification Messages From System Message Studio
+// Version 2.35 - Pass {payment_status} & Full Bilingual {bank_info} Into Studio Invoice Captions
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
@@ -101,6 +101,7 @@ function buildWebhookInvoiceCaption(params: {
   condoName: string;
   isConsolidated?: boolean;
   ownerName?: string;
+  paymentStatus?: string;
   pendingNote?: string;
 }): string {
   const {
@@ -113,6 +114,7 @@ function buildWebhookInvoiceCaption(params: {
     condoName,
     isConsolidated = false,
     ownerName,
+    paymentStatus,
     pendingNote,
   } = params;
   const fmt = (n: number) =>
@@ -121,6 +123,9 @@ function buildWebhookInvoiceCaption(params: {
   const bankAccNo = config.BANK_ACCOUNT_NO || '146-8-19743-6';
   const bankAccName = config.BANK_ACCOUNT_NAME || condoName;
   const dueDateDisplay = `วันที่ ${dueDay} (${formatOrdinalEn(dueDay)})`;
+  const bankInfoFormatted = `ธนาคาร (Bank): ${displayBankName}\nเลขที่บัญชี (Account No.): ${bankAccNo}\nชื่อบัญชี (Account Name): ${bankAccName}`;
+  const resolvedPaymentStatus =
+    paymentStatus || `⏳ รอชำระ / Unpaid (ครบกำหนดวันที่ / Due: ${dueDay})`;
 
   const baseCaption = isConsolidated
     ? renderTemplatePrimaryText(
@@ -134,7 +139,9 @@ function buildWebhookInvoiceCaption(params: {
           room_list: roomLabels.join(', '),
           room_blocks: '',
           total_all_rooms: fmt(liveTotal),
+          payment_status: resolvedPaymentStatus,
           due_date: dueDateDisplay,
+          bank_info: bankInfoFormatted,
           bank_name: displayBankName,
           bank_account_no: bankAccNo,
           bank_account_name: bankAccName,
@@ -149,7 +156,9 @@ function buildWebhookInvoiceCaption(params: {
           period,
           room_no: roomLabels[0] || '-',
           total_due: fmt(liveTotal),
+          payment_status: resolvedPaymentStatus,
           due_date: dueDateDisplay,
+          bank_info: bankInfoFormatted,
           bank_name: displayBankName,
           bank_account_no: bankAccNo,
           bank_account_name: bankAccName,
@@ -1012,7 +1021,7 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
           .order('room_no', { ascending: true });
         const linkedRoomsList = linkedRoomsData || [];
 
-        const bankInfoText = `ธนาคาร (Bank): ${config.BANK_NAME || 'กสิกรไทย'}\nเลขที่บัญชี (Account No.): ${config.BANK_ACCOUNT_NO || '-'}\nชื่อบัญชี (Account Name): ${config.BANK_ACCOUNT_NAME || condoName}`;
+        const bankInfoText = `ธนาคาร (Bank): ${formatBankNameBilingualWebhook(config.BANK_NAME || 'ธนาคารกสิกรไทย')}\nเลขที่บัญชี (Account No.): ${config.BANK_ACCOUNT_NO || '-'}\nชื่อบัญชี (Account Name): ${config.BANK_ACCOUNT_NAME || condoName}`;
 
         if (matchedRule) {
           const mode = matchedRule.reply_mode || 'custom_text';
@@ -1655,6 +1664,7 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                     dueDay,
                     config,
                     condoName,
+                    paymentStatus: singleCalc.paymentStatus,
                     pendingNote: singleCalc.pendingReason
                       ? buildUnpaidPendingFootnote(singleCalc.pendingReason, singleCalc.pendingPeriod)
                       : undefined,
@@ -1765,6 +1775,16 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                   const billRoomLabels = roomCalculations
                     .filter((c) => !c.isPaidHoldNotice && !c.isAlreadyPaidCurrent)
                     .map((c) => c.roomNoFormatted);
+                  const activeBillCalcs = roomCalculations.filter(
+                    (c) => !c.isPaidHoldNotice && !c.isAlreadyPaidCurrent
+                  );
+                  const hasPartialRoom = activeBillCalcs.some((c) =>
+                    (c.paymentStatus || '').includes('บางส่วน') ||
+                    (c.paymentStatus || '').toLowerCase().includes('partial')
+                  );
+                  const multiPaymentStatus = hasPartialRoom
+                    ? '🟡 ชำระบางส่วน / Partial'
+                    : `⏳ รอชำระ / Unpaid (ครบกำหนดวันที่ / Due: ${dueDay})`;
                   renderedTexts.push(
                     buildWebhookInvoiceCaption({
                       roomLabels:
@@ -1779,6 +1799,7 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                       condoName,
                       isConsolidated: true,
                       ownerName: consolidatedOwnerName,
+                      paymentStatus: multiPaymentStatus,
                       pendingNote: pendingCalc?.pendingReason
                         ? buildUnpaidPendingFootnote(pendingCalc.pendingReason, pendingCalc.pendingPeriod)
                         : undefined,
@@ -1825,6 +1846,16 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                     config.LINE_BILL_MULTI_ROOM,
                     DEFAULT_LINE_TEMPLATES.LINE_BILL_MULTI_ROOM.defaultBubbles
                   );
+                  const activeFallbackCalcs = roomCalculations.filter(
+                    (c) => !c.isPaidHoldNotice && !c.isAlreadyPaidCurrent
+                  );
+                  const fallbackHasPartial = activeFallbackCalcs.some((c) =>
+                    (c.paymentStatus || '').includes('บางส่วน') ||
+                    (c.paymentStatus || '').toLowerCase().includes('partial')
+                  );
+                  const multiFallbackStatus = fallbackHasPartial
+                    ? '🟡 ชำระบางส่วน / Partial'
+                    : `⏳ รอชำระ / Unpaid (ครบกำหนดวันที่ / Due: ${dueDay})`;
                   const multiRoomMessages = buildLineMessagesFromBubbles(multiRoomStudioBubbles, {
                     room_count: String(roomCalculations.length),
                     room_list: roomCalculations.map((c) => c.roomNoFormatted).join(', '),
@@ -1835,6 +1866,7 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                     total_all_rooms: consolidatedTotalAmount.toLocaleString('th-TH', {
                       minimumFractionDigits: 2,
                     }),
+                    payment_status: multiFallbackStatus,
                     due_date: dueDay,
                     bank_name: formatBankNameBilingualWebhook(config.BANK_NAME || 'กสิกรไทย'),
                     bank_account_no: config.BANK_ACCOUNT_NO || '-',

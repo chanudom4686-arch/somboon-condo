@@ -1,7 +1,7 @@
 'use client';
 
 // Batch Invoice Image Generator & LINE Push Modal (Portrait 4-per-A4 Default & Landscape A5)
-// Version 1.1 - Default to Portrait 4-per-A4 Mobile Layout with Landscape A5 Toggle
+// Version 1.2 - Pass Live Payment Status Into Invoice Image Caption
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { toPng } from 'html-to-image';
@@ -332,6 +332,22 @@ export const BatchInvoiceSendModal: React.FC<BatchInvoiceSendModalProps> = ({
         }
 
         if (pushToLine && target.lineUserId) {
+          const partialRemaining = target.rooms.reduce((sum, r) => {
+            const ps = getLogPaymentSummary(logMap[r.room_no], billMap[r.room_no]?.total_amount || 0);
+            return ps.status === 'partial' ? sum + ps.remainingAmount : sum;
+          }, 0);
+          const hasPartial = target.rooms.some(
+            (r) =>
+              getLogPaymentSummary(logMap[r.room_no], billMap[r.room_no]?.total_amount || 0)
+                .status === 'partial'
+          );
+          const paymentStatus = hasPartial
+            ? `🟡 ชำระบางส่วน / Partial (คงเหลือ ${partialRemaining.toLocaleString('th-TH', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })} บ.)`
+            : `⏳ รอชำระ / Unpaid (ครบกำหนดวันที่ / Due: ${Number(config.BILL_DUE_DAY) || 10})`;
+
           const captionText = buildInvoiceCaptionText({
             roomLabels,
             period,
@@ -340,6 +356,7 @@ export const BatchInvoiceSendModal: React.FC<BatchInvoiceSendModalProps> = ({
             config,
             isConsolidated: target.type === 'consolidated',
             ownerName: target.ownerName,
+            paymentStatus,
           });
 
           const res = await fetch('/api/line/push', {

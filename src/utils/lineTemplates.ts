@@ -1,5 +1,5 @@
 // Helper utilities for LINE OA System Messages (Multi-bubble, Image, and PDF support)
-// Version 2.29 - Sync LINE_BILL_SINGLE_PUSH & LINE_BILL_MULTI_ROOM with Live Image Captions, Add LINE_BILL_ALREADY_PAID & LINE_BILL_PENDING_VERIFY, Refresh Overdue Sample
+// Version 2.30 - Update LINE_BILL_SINGLE_PUSH & LINE_BILL_MULTI_ROOM to User's New Clean Format With {payment_status} & {bank_info}
 
 export type LineMessageBubbleType = 'text' | 'image' | 'pdf';
 
@@ -347,7 +347,7 @@ Thank you for your payment! 🙏`,
       {
         id: '1',
         type: 'text',
-        text: `🧾 ใบแจ้งหนี้ / Invoice ({period}) | ห้อง / Room {room_no}\n💰 ยอดรวมที่ต้องชำระ / Total Due: {total_due} บาท (THB)\n📅 ครบกำหนดชำระ / Due Date: {due_date}\n🏦 {bank_name}\nเลขบัญชี / A/C No.: {bank_account_no}\nชื่อบัญชี / A/C Name: {bank_account_name}\n📲 โอนเงินแล้วส่งรูปสลิปในแชทนี้ได้เลยนะคะ 🙏\nPlease send your transfer slip in this chat after payment.`,
+        text: `📋 ใบแจ้งหนี้ / Invoice ({period}) \n🏢 ห้อง / Room: {room_no}\n\n\n💰 ยอดสุทธิที่ต้องชำระ / Total Due: {total_due} บาท (THB) \n\nสถานะ / Status: {payment_status}\n \nครบกำหนดชำระ / Due Date: {due_date}\n\n{bank_info}`,
       },
     ],
     allowedTags: [
@@ -355,7 +355,9 @@ Thank you for your payment! 🙏`,
       { tag: '{room_no}', label: 'เลขห้อง', desc: '674/001' },
       { tag: '{owner_name}', label: 'ชื่อเจ้าของ', desc: 'คุณสมศักดิ์' },
       { tag: '{total_due}', label: 'ยอดรวมสุทธิ', desc: '980.00' },
+      { tag: '{payment_status}', label: 'สถานะการชำระ', desc: '⏳ รอชำระ / Unpaid (ครบกำหนดวันที่ / Due: 10)' },
       { tag: '{due_date}', label: 'กำหนดชำระ', desc: '10/01/2027' },
+      { tag: '{bank_info}', label: 'ข้อมูลบัญชีธนาคารครบชุด', desc: 'ธนาคาร (Bank), เลขที่บัญชี, ชื่อบัญชี' },
       { tag: '{bank_name}', label: 'ชื่อธนาคาร', desc: 'ธนาคารกสิกรไทย (Kasikornbank)' },
       { tag: '{bank_account_no}', label: 'เลขบัญชี', desc: '146-8-19743-6' },
       { tag: '{bank_account_name}', label: 'ชื่อบัญชี', desc: 'นิติบุคคลอาคารชุด สมบูรณ์คอนโดทาวน์' },
@@ -371,7 +373,7 @@ Thank you for your payment! 🙏`,
       {
         id: '1',
         type: 'text',
-        text: `🧾 ใบแจ้งหนี้ / Invoice ({period}) | รวม {room_count} ห้อง / {room_count} Rooms ({room_list})\n{room_blocks}💰 ยอดรวมทุกห้องที่ต้องชำระ / Total Due: {total_all_rooms} บาท (THB)\n📅 ครบกำหนดชำระ / Due Date: {due_date}\n🏦 {bank_name}\nเลขบัญชี / A/C No.: {bank_account_no}\nชื่อบัญชี / A/C Name: {bank_account_name}\n📲 โอนเงินแล้วส่งรูปสลิปในแชทนี้ได้เลยนะคะ 🙏\nPlease send your transfer slip in this chat after payment.`,
+        text: `📋 ใบแจ้งหนี้รวม / Consolidated Invoice ({period})\n🏢 รวม {room_count} ห้อง / {room_count} Rooms ({room_list})\n{room_blocks}\n\n💰 ยอดสุทธิที่ต้องชำระ / Total Due: {total_all_rooms} บาท (THB)\n\nสถานะ / Status: {payment_status}\n\nครบกำหนดชำระ / Due Date: {due_date}\n\n{bank_info}`,
       },
     ],
     allowedTags: [
@@ -381,7 +383,9 @@ Thank you for your payment! 🙏`,
       { tag: '{owner_name}', label: 'ชื่อเจ้าของ', desc: 'คุณสมศักดิ์' },
       { tag: '{room_blocks}', label: 'รายละเอียดรายห้อง (เฉพาะกรณีไม่มีรูป)', desc: 'เว้นว่างอัตโนมัติเมื่อส่งพร้อมรูป' },
       { tag: '{total_all_rooms}', label: 'ยอดรวมทุกห้อง', desc: '1,440.00' },
+      { tag: '{payment_status}', label: 'สถานะการชำระ', desc: '⏳ รอชำระ / Unpaid (ครบกำหนดวันที่ / Due: 10)' },
       { tag: '{due_date}', label: 'กำหนดชำระ', desc: '10/01/2027' },
+      { tag: '{bank_info}', label: 'ข้อมูลบัญชีธนาคารครบชุด', desc: 'ธนาคาร (Bank), เลขที่บัญชี, ชื่อบัญชี' },
       { tag: '{bank_name}', label: 'ชื่อธนาคาร', desc: 'ธนาคารกสิกรไทย (Kasikornbank)' },
       { tag: '{bank_account_no}', label: 'เลขบัญชี', desc: '146-8-19743-6' },
       { tag: '{bank_account_name}', label: 'ชื่อบัญชี', desc: 'นิติบุคคลอาคารชุด สมบูรณ์คอนโดทาวน์' },

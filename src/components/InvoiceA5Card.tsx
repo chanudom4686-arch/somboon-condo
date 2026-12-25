@@ -1,7 +1,7 @@
 'use client';
 
 // A5 / Portrait (4-per-A4) Invoice Image Card Renderer (Single Room & Multi-Room Consolidated) for LINE OA
-// Version 1.4 - Render Mode A Invoice Captions Directly From System Message Studio (LINE_BILL_SINGLE_PUSH & LINE_BILL_MULTI_ROOM)
+// Version 1.5 - Support {payment_status} & {bank_info} in Studio Invoice Caption
 
 import React from 'react';
 import { BillCalculationResult, CondoConfig, MeterLog, Room } from '@/types/condo';
@@ -60,6 +60,7 @@ export function buildInvoiceCaptionText(params: {
   config: Partial<CondoConfig>;
   isConsolidated?: boolean;
   ownerName?: string;
+  paymentStatus?: string;
   updatedTotalNote?: string;
   pendingNote?: string;
 }): string {
@@ -71,6 +72,7 @@ export function buildInvoiceCaptionText(params: {
     config,
     isConsolidated = false,
     ownerName,
+    paymentStatus,
     updatedTotalNote,
     pendingNote,
   } = params;
@@ -78,6 +80,9 @@ export function buildInvoiceCaptionText(params: {
   const bankAccNo = config.BANK_ACCOUNT_NO || '146-8-19743-6';
   const condoName = config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์ (674)';
   const bankAccName = config.BANK_ACCOUNT_NAME || condoName;
+  const bankInfoText = `ธนาคาร (Bank): ${displayBankName}\nเลขที่บัญชี (Account No.): ${bankAccNo}\nชื่อบัญชี (Account Name): ${bankAccName}`;
+  const resolvedStatus =
+    paymentStatus || `⏳ รอชำระ / Unpaid (ครบกำหนดวันที่ / Due: ${Number(config.BILL_DUE_DAY) || 10})`;
 
   const baseCaption = isConsolidated
     ? renderTemplatePrimaryText(
@@ -91,7 +96,9 @@ export function buildInvoiceCaptionText(params: {
           room_list: roomLabels.join(', '),
           room_blocks: '',
           total_all_rooms: fmtAmt(totalDue),
+          payment_status: resolvedStatus,
           due_date: dueDate,
+          bank_info: bankInfoText,
           bank_name: displayBankName,
           bank_account_no: bankAccNo,
           bank_account_name: bankAccName,
@@ -106,7 +113,9 @@ export function buildInvoiceCaptionText(params: {
           period,
           room_no: roomLabels[0] || '-',
           total_due: fmtAmt(totalDue),
+          payment_status: resolvedStatus,
           due_date: dueDate,
+          bank_info: bankInfoText,
           bank_name: displayBankName,
           bank_account_no: bankAccNo,
           bank_account_name: bankAccName,

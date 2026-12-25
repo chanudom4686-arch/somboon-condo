@@ -1,7 +1,7 @@
 'use client';
 
 // LINE OA System Messages Editor with Multi-Bubble, Image & PDF Document Support
-// Version 2.29 - Hide Keyword-Managed Templates From Studio List & Full Live Preview Tag Replacement
+// Version 2.30 - Render Sample {payment_status} & {bank_info} in Studio Phone Preview
 
 import React, { useState, useRef, useMemo } from 'react';
 import { CondoConfig } from '@/types/condo';
@@ -818,6 +818,14 @@ export const LineSystemMessageEditor: React.FC<LineSystemMessageEditorProps> = (
                           .replace(/\{due_date\}/g, `${String(sampleDueDay).padStart(2, '0')}/01/2027`)
                           .replace(/\{total_due\}/g, '980.00')
                           .replace(/\{total_all_rooms\}/g, '1,440.00')
+                          .replace(
+                            /\{payment_status\}/g,
+                            `⏳ รอชำระ / Unpaid (ครบกำหนดวันที่ / Due: ${sampleDueDay})`
+                          )
+                          .replace(
+                            /\{bank_info\}/g,
+                            `ธนาคาร (Bank): ${sampleBankName}\nเลขที่บัญชี (Account No.): ${sampleBankAcc}\nชื่อบัญชี (Account Name): ${sampleBankAccName}`
+                          )
                           .replace(/\{bank_name\}/g, sampleBankName)
                           .replace(/\{bank_account_no\}/g, sampleBankAcc)
                           .replace(/\{bank_account_name\}/g, sampleBankAccName)
