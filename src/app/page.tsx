@@ -1,7 +1,7 @@
 'use client';
 
 // Main Application Page for Condo 674 Management System
-// Version 2.37 - Integrate A5 Invoice Image LINE Push Modal (Single & Consolidated Multi-Room)
+// Version 2.38 - Wire Studio-to-Keywords Navigation Shortcut
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
@@ -5175,6 +5175,7 @@ export default function AdminCondoApp() {
               <LineSystemMessageEditor
                 config={config}
                 onSaved={() => fetchData(period)}
+                onGoToKeywords={() => setLineSubTab('keywords')}
               />
             )}
           </div>

@@ -1,7 +1,7 @@
 'use client';
 
 // LINE OA System Messages Editor with Multi-Bubble, Image & PDF Document Support
-// Version 2.27 - 21 System Messages with Category Filters (Registration, Billing, Services)
+// Version 2.28 - Highlight Templates Managed by Keyword Rules with 1-Click Jump to Keywords Tab
 
 import React, { useState, useRef, useMemo } from 'react';
 import { CondoConfig } from '@/types/condo';
@@ -14,12 +14,24 @@ import {
   parseConfigToBubbles,
 } from '@/utils/lineTemplates';
 
+const KEYWORD_MANAGED_KEYS = new Set([
+  'LINE_MENU_HELP',
+  'LINE_BANK_INFO',
+  'LINE_CONTACT_ADMIN',
+  'LINE_FUND_INFO',
+]);
+
 interface LineSystemMessageEditorProps {
   config: Partial<CondoConfig>;
   onSaved: () => void;
+  onGoToKeywords?: () => void;
 }
 
-export const LineSystemMessageEditor: React.FC<LineSystemMessageEditorProps> = ({ config, onSaved }) => {
+export const LineSystemMessageEditor: React.FC<LineSystemMessageEditorProps> = ({
+  config,
+  onSaved,
+  onGoToKeywords,
+}) => {
   const supabase = createClient();
   const condoName = config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์ (674)';
 
@@ -391,6 +403,11 @@ export const LineSystemMessageEditor: React.FC<LineSystemMessageEditorProps> = (
                       <div className="text-[11px] text-slate-600 font-medium line-clamp-1">
                         {def.title}
                       </div>
+                      {KEYWORD_MANAGED_KEYS.has(key) && (
+                        <span className="inline-flex items-center gap-1 text-[9.5px] font-bold bg-amber-100 text-amber-900 border border-amber-300 px-1.5 py-0.5 rounded w-fit">
+                          ↪ จัดการที่ส่วนที่ 2: คีย์เวิร์ด
+                        </span>
+                      )}
                     </button>
                   );
                 })
@@ -399,6 +416,26 @@ export const LineSystemMessageEditor: React.FC<LineSystemMessageEditorProps> = (
           </div>
 
           {/* Active Template Description Box */}
+          {KEYWORD_MANAGED_KEYS.has(selectedKey) && (
+            <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+              <div>
+                <div className="font-bold">⚠️ ข้อความนี้ถูกจัดการหลักที่ &quot;ส่วนที่ 2: เมนูคีย์เวิร์ด &amp; บอทตอบอัตโนมัติ&quot;</div>
+                <p className="text-[11px] text-amber-800 mt-0.5">
+                  เพื่อไม่ให้ 2 หน้าจอทับกัน การแก้ไขในส่วนนี้จะไม่มีผลต่อคำตอบในแชท LINE กรุณาไปแก้ไขที่แท็บคีย์เวิร์ดแทนครับ
+                </p>
+              </div>
+              {onGoToKeywords && (
+                <button
+                  type="button"
+                  onClick={onGoToKeywords}
+                  className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[11px] shadow-xs cursor-pointer shrink-0"
+                >
+                  ⚙️ ไปแก้ที่ส่วนที่ 2: คีย์เวิร์ด ➔
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
