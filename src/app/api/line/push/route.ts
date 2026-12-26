@@ -1,5 +1,5 @@
 // LINE OA Push Notification API for Single Room or Selected Batch of Rooms
-// Version 2.35 - Support skipMeterLogStatus for advance/annual invoices in invoice_image mode
+// Version 2.37 - Add receipt_batch_images mode to pack up to 5 bubbles per Push call
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
@@ -164,6 +164,90 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         success: true,
         message: `ส่งรูปใบเสร็จไปที่ LINE ห้อง ${formatRoomNo(targetRoomNo)} เรียบร้อยแล้ว`,
+      });
+    }
+
+    // ==========================================
+    // MODE 1A: Push Multiple Receipt Images Packed per Owner (<=5 message objects per Push)
+    // ==========================================
+    if (mode === 'receipt_batch_images') {
+      const targetLineUserId: string =
+        typeof body.lineUserId === 'string' ? body.lineUserId.trim() : '';
+      const imageUrls: string[] = Array.isArray(body.imageUrls)
+        ? body.imageUrls.filter(
+            (u: unknown): u is string =>
+              typeof u === 'string' && u.startsWith('https://')
+          )
+        : [];
+      const captionText: string =
+        typeof body.captionText === 'string' ? body.captionText.trim() : '';
+      const targetRoomNos: string[] = Array.isArray(body.roomNos)
+        ? body.roomNos
+        : [];
+
+      if (!targetLineUserId || imageUrls.length === 0) {
+        return NextResponse.json(
+          { error: 'ข้อมูลไม่ครบถ้วน (ต้องการ lineUserId และ imageUrls)' },
+          { status: 400 }
+        );
+      }
+
+      // Build optimal Push chunks (max 5 message objects per Push; each Push = 1 quota)
+      const chunks: Array<Array<Record<string, string>>> = [];
+      const firstChunkImageCap = captionText ? 4 : 5;
+      const firstImages = imageUrls.slice(0, firstChunkImageCap);
+      const firstChunk: Array<Record<string, string>> = firstImages.map((url) => ({
+        type: 'image',
+        originalContentUrl: url,
+        previewImageUrl: url,
+      }));
+      if (captionText) {
+        firstChunk.push({ type: 'text', text: captionText });
+      }
+      chunks.push(firstChunk);
+
+      for (let i = firstChunkImageCap; i < imageUrls.length; i += 5) {
+        chunks.push(
+          imageUrls.slice(i, i + 5).map((url) => ({
+            type: 'image',
+            originalContentUrl: url,
+            previewImageUrl: url,
+          }))
+        );
+      }
+
+      let pushCallsUsed = 0;
+      for (let idx = 0; idx < chunks.length; idx++) {
+        const lineRes = await fetch('https://api.line.me/v2/bot/message/push', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            to: targetLineUserId,
+            messages: chunks[idx],
+          }),
+        });
+
+        if (!lineRes.ok) {
+          const errText = await lineRes.text();
+          return NextResponse.json(
+            {
+              error: `ส่ง LINE ไม่สำเร็จ (ชุดที่ ${idx + 1}/${chunks.length}): ${errText}`,
+              pushCallsUsed,
+            },
+            { status: 500 }
+          );
+        }
+        pushCallsUsed++;
+      }
+
+      return NextResponse.json({
+        success: true,
+        pushCallsUsed,
+        roomCount: targetRoomNos.length || imageUrls.length,
+        imageCount: imageUrls.length,
       });
     }
 

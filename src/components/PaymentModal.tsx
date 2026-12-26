@@ -1,7 +1,7 @@
 'use client';
 
 // Payment Recording Modal & Automatic Receipt Launcher with LINE Receipt Image Push
-// Version 2.33 - Official Bill Room No, Owner Name on Receipt, 2-Pocket Wallet Commit & 0-Baht Deposit Settlement
+// Version 2.37 - Add 0-Quota Save Receipt Image & Download PNG Options (DRY Capture Helper)
 
 import React, { useState, useRef } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
@@ -131,6 +131,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     isPartial: boolean;
   } | null>(null);
   const [isSendingLine, setIsSendingLine] = useState(false);
+  const [isSavingReceiptOnly, setIsSavingReceiptOnly] = useState(false);
+  const [isDownloadingReceipt, setIsDownloadingReceipt] = useState(false);
   const [lineSendSuccess, setLineSendSuccess] = useState<string | null>(null);
   const [lineSendError, setLineSendError] = useState<string | null>(null);
 
@@ -314,6 +316,105 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     }
   };
 
+  // Shared helper: render receipt DOM node to high-res PNG dataURL (Retina 2.5x)
+  const captureReceiptPngDataUrl = async () => {
+    if (!receiptRef.current) {
+      throw new Error('ไม่สามารถเตรียมพื้นที่สร้างรูปใบเสร็จได้');
+    }
+    const dataUrl = await toPng(receiptRef.current, {
+      cacheBust: true,
+      pixelRatio: 2.5,
+      quality: 1,
+      backgroundColor: '#ffffff',
+    });
+    const receiptNoClean = (
+      successReceipt?.receiptNo || `rec-${room.room_no}`
+    ).replace(/[^a-zA-Z0-9_-]/g, '_');
+    return { dataUrl, receiptNoClean };
+  };
+
+  // Shared helper: upload receipt PNG to Supabase Storage and record slip_url for 0-quota webhook reply
+  const uploadAndSaveReceiptImage = async (saveNotePrefix?: string) => {
+    const { dataUrl, receiptNoClean } = await captureReceiptPngDataUrl();
+    const blobRes = await fetch(dataUrl);
+    const blob = await blobRes.blob();
+    const filePath = `receipts/${receiptNoClean}_${Date.now()}.png`;
+
+    const { data: uploadData, error: uploadErr } = await supabase.storage
+      .from('slips')
+      .upload(filePath, blob, {
+        contentType: 'image/png',
+        upsert: true,
+      });
+
+    if (uploadErr) throw uploadErr;
+
+    const { data: urlData } = supabase.storage
+      .from('slips')
+      .getPublicUrl(uploadData.path);
+    const publicReceiptUrl = urlData.publicUrl;
+
+    await supabase
+      .from('meter_logs')
+      .update({
+        slip_url: publicReceiptUrl,
+        followup_status: 'receipt_sent',
+        followup_note: saveNotePrefix
+          ? `${saveNotePrefix}|${new Date().toISOString()}`
+          : new Date().toISOString(),
+      })
+      .eq('period', period)
+      .eq('room_no', room.room_no);
+
+    return publicReceiptUrl;
+  };
+
+  // 0-Quota: save receipt image in system so resident can type "ใบเสร็จ" in LINE to view for free
+  const handleSaveReceiptImageOnly = async () => {
+    if (!receiptRef.current) return;
+    setIsSavingReceiptOnly(true);
+    setLineSendSuccess(null);
+    setLineSendError(null);
+
+    try {
+      await uploadAndSaveReceiptImage('saved_no_push');
+      setLineSendSuccess(
+        'บันทึกรูปใบเสร็จเก็บไว้ในระบบแล้ว (0 โควต้า) — ลูกบ้านพิมพ์ "ใบเสร็จ" ใน LINE เพื่อดูได้ฟรีทันที!'
+      );
+    } catch (err: any) {
+      console.error('Save receipt image only error:', err);
+      setLineSendError(err?.message || 'เกิดข้อผิดพลาดในการบันทึกรูปใบเสร็จ');
+    } finally {
+      setIsSavingReceiptOnly(false);
+    }
+  };
+
+  // 0-Quota: download PNG locally so admin can send it via LINE OA Manager 1:1 chat for free
+  const handleDownloadReceiptPng = async () => {
+    if (!receiptRef.current) return;
+    setIsDownloadingReceipt(true);
+    setLineSendSuccess(null);
+    setLineSendError(null);
+
+    try {
+      const { dataUrl, receiptNoClean } = await captureReceiptPngDataUrl();
+      const link = document.createElement('a');
+      link.href = dataUrl;
+      link.download = `receipt_${receiptNoClean}.png`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setLineSendSuccess(
+        'ดาวน์โหลดรูปใบเสร็จ PNG แล้ว — สามารถลากส่งในแชท 1:1 บน LINE OA Manager ได้ฟรี (0 โควต้า)'
+      );
+    } catch (err: any) {
+      console.error('Download receipt PNG error:', err);
+      setLineSendError(err?.message || 'เกิดข้อผิดพลาดในการดาวน์โหลดรูปใบเสร็จ');
+    } finally {
+      setIsDownloadingReceipt(false);
+    }
+  };
+
   // Convert receipt DOM to PNG image, upload to Supabase Storage, and push to LINE
   const handleSendReceiptImageToLine = async () => {
     if (!receiptRef.current) return;
@@ -322,44 +423,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     setLineSendError(null);
 
     try {
-      // 1. Render DOM node to high-res PNG dataURL (Retina 2.5x for crystal-clear mobile viewing)
-      const dataUrl = await toPng(receiptRef.current, {
-        cacheBust: true,
-        pixelRatio: 2.5,
-        quality: 1,
-        backgroundColor: '#ffffff',
-      });
-
-      // 2. Convert to Blob
-      const blobRes = await fetch(dataUrl);
-      const blob = await blobRes.blob();
-
-      // 3. Upload to Supabase Storage in bucket 'slips' under 'receipts/'
-      const receiptNoClean = (successReceipt?.receiptNo || `rec-${room.room_no}`).replace(/[^a-zA-Z0-9_-]/g, '_');
-      const filePath = `receipts/${receiptNoClean}_${Date.now()}.png`;
-
-      const { data: uploadData, error: uploadErr } = await supabase.storage
-        .from('slips')
-        .upload(filePath, blob, {
-          contentType: 'image/png',
-          upsert: true,
-        });
-
-      if (uploadErr) throw uploadErr;
-
-      const { data: urlData } = supabase.storage.from('slips').getPublicUrl(uploadData.path);
-      const publicReceiptUrl = urlData.publicUrl;
-
-      // 4. Update meter_logs.slip_url and mark followup_status as receipt_sent
-      await supabase
-        .from('meter_logs')
-        .update({
-          slip_url: publicReceiptUrl,
-          followup_status: 'receipt_sent',
-          followup_note: new Date().toISOString(),
-        })
-        .eq('period', period)
-        .eq('room_no', room.room_no);
+      const publicReceiptUrl = await uploadAndSaveReceiptImage();
 
       // 5. Call LINE Push API using Studio Receipt Caption Template
       const paidDateObj = successReceipt?.paidTimestamp
@@ -650,19 +714,53 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             <div className="space-y-2 pt-1">
               <button
                 type="button"
-                disabled={isSendingLine}
+                disabled={isSendingLine || isSavingReceiptOnly || isDownloadingReceipt}
                 onClick={handleSendReceiptImageToLine}
-                className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow flex items-center justify-center gap-2 transition disabled:opacity-50"
+                className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
               >
                 <span>📲</span>
-                <span>{isSendingLine ? 'กำลังสร้างรูปและส่ง LINE...' : 'ส่งรูปใบเสร็จไปที่ LINE ลูกบ้าน'}</span>
+                <span>
+                  {isSendingLine
+                    ? 'กำลังสร้างรูปและส่ง LINE...'
+                    : 'ส่งรูปใบเสร็จไปที่ LINE ลูกบ้าน (ใช้ 1 โควต้า Push)'}
+                </span>
               </button>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={isSendingLine || isSavingReceiptOnly || isDownloadingReceipt}
+                  onClick={handleSaveReceiptImageOnly}
+                  className="w-full py-2.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 font-bold rounded-xl text-xs shadow-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50 cursor-pointer"
+                >
+                  <span>💾</span>
+                  <span>
+                    {isSavingReceiptOnly
+                      ? 'กำลังบันทึกรูป...'
+                      : 'บันทึกรูปเก็บไว้ (0 โควต้า)'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSendingLine || isSavingReceiptOnly || isDownloadingReceipt}
+                  onClick={handleDownloadReceiptPng}
+                  className="w-full py-2.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 font-bold rounded-xl text-xs shadow-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50 cursor-pointer"
+                >
+                  <span>⬇️</span>
+                  <span>
+                    {isDownloadingReceipt
+                      ? 'กำลังสร้างไฟล์...'
+                      : 'ดาวน์โหลดรูป PNG'}
+                  </span>
+                </button>
+              </div>
 
               {onOpenPrintReceipt && (
                 <button
                   type="button"
                   onClick={() => onOpenPrintReceipt(room.room_no)}
-                  className="w-full py-2.5 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-xl text-xs shadow-xs flex items-center justify-center gap-2 transition"
+                  className="w-full py-2.5 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-xl text-xs shadow-xs flex items-center justify-center gap-2 transition cursor-pointer"
                 >
                   <span>🖨️</span>
                   <span>พิมพ์ใบเสร็จ A4 (RECEIPT)</span>
@@ -672,7 +770,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition"
+                className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition cursor-pointer"
               >
                 เสร็จสิ้น / ปิดหน้าต่าง
               </button>

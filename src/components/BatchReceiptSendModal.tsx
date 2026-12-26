@@ -1,9 +1,9 @@
 'use client';
 
 // Batch Receipt Image Generator & LINE Push Modal
-// Version 2.33 - Fix Missing Locked Deductions Bug, Official Bill Room No, Owner Name & 2-Pocket Prepaid Lines
+// Version 2.37 - Pack Multi-Room Receipts per Owner (<=5 bubbles/Push), Add 0-Quota Save Mode & Live LINE Quota Display
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
 import {
   formatRoomNo,
@@ -76,9 +76,78 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
   const [progress, setProgress] = useState<{ current: number; total: number; currentRoom: string } | null>(null);
   const [sendLogs, setSendLogs] = useState<Array<{ roomNo: string; success: boolean; message: string }>>([]);
   const [isFinished, setIsFinished] = useState(false);
+  const [totalPushCallsSent, setTotalPushCallsSent] = useState(0);
+  const [lastRunMode, setLastRunMode] = useState<'push' | 'save_only'>('push');
+
+  // Live LINE quota state
+  const [quotaInfo, setQuotaInfo] = useState<{
+    limit: number | null;
+    used: number;
+    remaining: number | null;
+    type: string;
+  } | null>(null);
+  const [quotaLoading, setQuotaLoading] = useState(false);
+  const [quotaError, setQuotaError] = useState<string | null>(null);
 
   // Active room currently rendering in hidden receipt DOM
   const [renderRoom, setRenderRoom] = useState<Room | null>(null);
+
+  const fetchLineQuota = useCallback(async () => {
+    setQuotaLoading(true);
+    setQuotaError(null);
+    try {
+      const res = await fetch('/api/line/quota', { cache: 'no-store' });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setQuotaInfo(null);
+        setQuotaError(data?.error || 'ไม่สามารถตรวจสอบโควต้า LINE ได้');
+      } else {
+        setQuotaInfo({
+          limit: data.limit ?? null,
+          used: Number(data.used) || 0,
+          remaining: data.remaining ?? null,
+          type: data.type || 'limited',
+        });
+      }
+    } catch {
+      setQuotaInfo(null);
+      setQuotaError('ไม่สามารถตรวจสอบโควต้า LINE ได้');
+    } finally {
+      setQuotaLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchLineQuota();
+  }, [fetchLineQuota]);
+
+  const calcPushCallsForImages = (imgCount: number, hasCaption = true) => {
+    if (imgCount <= 0) return 0;
+    const firstChunkCap = hasCaption ? 4 : 5;
+    if (imgCount <= firstChunkCap) return 1;
+    return 1 + Math.ceil((imgCount - firstChunkCap) / 5);
+  };
+
+  // Group selected rooms that have LINE ID by owner to compute exact Push quota cost
+  const pushSummary = useMemo(() => {
+    const groups = new Map<string, Room[]>();
+    let linkedSelectedCount = 0;
+    for (const r of rooms) {
+      if (!selectedRoomNos.includes(r.room_no)) continue;
+      const uid = (r.line_user_id || '').trim();
+      if (!uid) continue;
+      linkedSelectedCount++;
+      const list = groups.get(uid) || [];
+      list.push(r);
+      groups.set(uid, list);
+    }
+    let estimatedPushCalls = 0;
+    groups.forEach((groupRooms) => {
+      estimatedPushCalls += calcPushCallsForImages(groupRooms.length, true);
+    });
+    const savedQuotaCount = Math.max(0, linkedSelectedCount - estimatedPushCalls);
+    return { groups, linkedSelectedCount, estimatedPushCalls, savedQuotaCount };
+  }, [rooms, selectedRoomNos]);
 
   const toggleRoom = (roomNo: string) => {
     setSelectedRoomNos((prev) =>
@@ -86,170 +155,317 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
     );
   };
 
-  const selectAll = () => {
+  const selectAllLinked = () => {
     const validRooms = displayedRooms.filter((r) => !!r.line_user_id).map((r) => r.room_no);
     setSelectedRoomNos(validRooms);
+  };
+
+  const selectAll = () => {
+    setSelectedRoomNos(displayedRooms.map((r) => r.room_no));
   };
 
   const deselectAll = () => {
     setSelectedRoomNos([]);
   };
 
-  const handleStartBatchSend = async () => {
+  const renderUploadAndRecordRoom = async (targetRoom: Room, pushToLine: boolean) => {
+    const log = logMap[targetRoom.room_no];
+    const bill = calculateBillWithAutoLateFee(targetRoom, log, period, config, null).bill;
+
+    const receiptNo = generateBillReceiptNo(targetRoom.room_no, period, 1);
+    const paidMethod =
+      log?.paid_type === 'หักจากเงินฝากล่วงหน้า'
+        ? 'หักจากเงินฝากล่วงหน้า (Prepaid Deposit)'
+        : log?.paid_type === 'cash' || log?.paid_type === 'เงินสด'
+        ? 'เงินสด (Cash)'
+        : 'โอนเงินเข้าบัญชีธนาคาร (Bank Transfer)';
+
+    // 1. Set renderRoom to update hidden receipt DOM
+    setRenderRoom(targetRoom);
+    // Wait 120ms for React DOM to paint
+    await new Promise((resolve) => setTimeout(resolve, 120));
+
+    if (!hiddenReceiptRef.current) {
+      throw new Error('Receipt DOM element not ready');
+    }
+
+    // 2. Render DOM to PNG dataUrl (Retina 2.5x for crystal-clear mobile viewing)
+    const dataUrl = await toPng(hiddenReceiptRef.current, {
+      cacheBust: true,
+      pixelRatio: 2.5,
+      quality: 1,
+      backgroundColor: '#ffffff',
+    });
+
+    const blobRes = await fetch(dataUrl);
+    const blob = await blobRes.blob();
+
+    // 3. Upload to Supabase Storage
+    const receiptNoClean = receiptNo.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const filePath = `receipts/${receiptNoClean}_${Date.now()}.png`;
+
+    const { data: uploadData, error: uploadErr } = await supabase.storage
+      .from('slips')
+      .upload(filePath, blob, {
+        contentType: 'image/png',
+        upsert: true,
+      });
+
+    if (uploadErr) throw uploadErr;
+
+    const { data: urlData } = supabase.storage.from('slips').getPublicUrl(uploadData.path);
+    const publicReceiptUrl = urlData.publicUrl;
+
+    // 4. Update meter_logs with slip_url and followup_status: 'receipt_sent'
+    await supabase
+      .from('meter_logs')
+      .update({
+        slip_url: publicReceiptUrl,
+        followup_status: 'receipt_sent',
+        followup_note: pushToLine
+          ? new Date().toISOString()
+          : `saved_no_push|${new Date().toISOString()}`,
+      })
+      .eq('period', period)
+      .eq('room_no', targetRoom.room_no);
+
+    return { targetRoom, log, bill, receiptNo, paidMethod, publicReceiptUrl };
+  };
+
+  const handleRunBatch = async (pushToLine: boolean) => {
     if (selectedRoomNos.length === 0) {
-      alert('กรุณาเลือกห้องชุดที่ต้องการส่งรูปใบเสร็จอย่างน้อย 1 ห้อง');
+      alert('กรุณาเลือกห้องชุดที่ต้องการดำเนินการอย่างน้อย 1 ห้อง');
       return;
+    }
+
+    const roomsToProcess = pushToLine
+      ? rooms.filter((r) => selectedRoomNos.includes(r.room_no) && !!r.line_user_id?.trim())
+      : rooms.filter((r) => selectedRoomNos.includes(r.room_no));
+
+    if (roomsToProcess.length === 0) {
+      alert(
+        'ไม่มีห้องที่ผูก LINE ในรายการที่เลือก (หากต้องการสร้างรูปเก็บไว้โดยไม่ส่ง Push ให้กดปุ่ม "สร้างรูปเก็บไว้ 0 โควต้า")'
+      );
+      return;
+    }
+
+    if (
+      pushToLine &&
+      quotaInfo &&
+      quotaInfo.remaining !== null &&
+      pushSummary.estimatedPushCalls > quotaInfo.remaining
+    ) {
+      const ok = window.confirm(
+        `⚠️ โควต้า LINE คงเหลือ ${quotaInfo.remaining} ข้อความ อาจไม่พอสำหรับส่ง ${pushSummary.estimatedPushCalls} Push\n\nแนะนำให้กดยกเลิกแล้วใช้ปุ่ม "สร้างรูปเก็บไว้ (0 โควต้า)" แทน หรือยืนยันส่งเท่าที่ส่งได้ต่อหรือไม่?`
+      );
+      if (!ok) return;
     }
 
     setIsSending(true);
     setIsFinished(false);
     setSendLogs([]);
+    setTotalPushCallsSent(0);
+    setLastRunMode(pushToLine ? 'push' : 'save_only');
 
-    const roomsToSend = rooms.filter((r) => selectedRoomNos.includes(r.room_no));
     const results: Array<{ roomNo: string; success: boolean; message: string }> = [];
+    let pushCallsTotal = 0;
+    let processedCount = 0;
 
-    for (let i = 0; i < roomsToSend.length; i++) {
-      const targetRoom = roomsToSend[i];
-      setProgress({
-        current: i + 1,
-        total: roomsToSend.length,
-        currentRoom: formatRoomNo(targetRoom.room_no),
-      });
-
-      try {
-        if (!targetRoom.line_user_id) {
-          throw new Error('ห้องนี้ยังไม่ได้ลงทะเบียน LINE หรือไม่มี LINE User ID');
-        }
-
-        const log = logMap[targetRoom.room_no];
-        const bill = calculateBillWithAutoLateFee(targetRoom, log, period, config, null).bill;
-
-        const receiptNo = generateBillReceiptNo(targetRoom.room_no, period, 1);
-        const paidMethod =
-          log?.paid_type === 'หักจากเงินฝากล่วงหน้า'
-            ? 'หักจากเงินฝากล่วงหน้า (Prepaid Deposit)'
-            : log?.paid_type === 'cash' || log?.paid_type === 'เงินสด'
-            ? 'เงินสด (Cash)'
-            : 'โอนเงินเข้าบัญชีธนาคาร (Bank Transfer)';
-
-        // 1. Set renderRoom to update hidden receipt DOM
-        setRenderRoom(targetRoom);
-        // Wait 100ms for React DOM to paint
-        await new Promise((resolve) => setTimeout(resolve, 100));
-
-        if (!hiddenReceiptRef.current) {
-          throw new Error('Receipt DOM element not ready');
-        }
-
-        // 2. Render DOM to PNG dataUrl (Retina 2.5x for crystal-clear mobile viewing)
-        const dataUrl = await toPng(hiddenReceiptRef.current, {
-          cacheBust: true,
-          pixelRatio: 2.5,
-          quality: 1,
-          backgroundColor: '#ffffff',
+    if (!pushToLine) {
+      // 0-Quota Mode: generate & upload PNGs for webhook "ใบเสร็จ" reply without pushing
+      for (const targetRoom of roomsToProcess) {
+        processedCount++;
+        setProgress({
+          current: processedCount,
+          total: roomsToProcess.length,
+          currentRoom: formatRoomNo(targetRoom.room_no),
         });
-
-        const blobRes = await fetch(dataUrl);
-        const blob = await blobRes.blob();
-
-        // 3. Upload to Supabase Storage
-        const receiptNoClean = receiptNo.replace(/[^a-zA-Z0-9_-]/g, '_');
-        const filePath = `receipts/${receiptNoClean}_${Date.now()}.png`;
-
-        const { data: uploadData, error: uploadErr } = await supabase.storage
-          .from('slips')
-          .upload(filePath, blob, {
-            contentType: 'image/png',
-            upsert: true,
-          });
-
-        if (uploadErr) throw uploadErr;
-
-        const { data: urlData } = supabase.storage.from('slips').getPublicUrl(uploadData.path);
-        const publicReceiptUrl = urlData.publicUrl;
-
-        // 4. Update meter_logs with slip_url and followup_status: 'receipt_sent'
-        await supabase
-          .from('meter_logs')
-          .update({
-            slip_url: publicReceiptUrl,
-            followup_status: 'receipt_sent',
-            followup_note: new Date().toISOString(),
-          })
-          .eq('period', period)
-          .eq('room_no', targetRoom.room_no);
-
-        // 5. Call LINE Push API using Studio Receipt Caption Template
-        const isDepositSettlement = log?.paid_type === 'หักจากเงินฝากล่วงหน้า';
-        const isCash = !isDepositSettlement && (log?.paid_type === 'cash' || log?.paid_type === 'เงินสด');
-        const paymentMethodTh = isDepositSettlement
-          ? 'หักจากเงินฝากล่วงหน้า'
-          : isCash
-          ? 'เงินสด'
-          : 'โอนเงิน';
-        const paymentMethodEn = isDepositSettlement
-          ? 'Prepaid Deposit Deduction'
-          : isCash
-          ? 'Cash'
-          : 'Bank Transfer';
-        const paidDateObj = log?.paid_timestamp ? new Date(log.paid_timestamp) : new Date();
-        const paidDateTh = paidDateObj.toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' });
-        const paidDateEn = paidDateObj.toLocaleDateString('en-GB', { timeZone: 'Asia/Bangkok' });
-        const receiptCaptionText = renderTemplatePrimaryText(
-          config.LINE_RECEIPT_CAPTION,
-          DEFAULT_LINE_TEMPLATES.LINE_RECEIPT_CAPTION.defaultBubbles,
-          {
-            condo_name: config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์ (674)',
-            room_no: formatBillRoomNo(targetRoom.room_no),
-            period,
-            receipt_no: receiptNo,
-            paid_amount: bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 }),
-            payment_date: paidDateTh,
-            payment_date_th: paidDateTh,
-            payment_date_en: paidDateEn,
-            payment_method: paidMethod,
-            payment_method_th: paymentMethodTh,
-            payment_method_en: paymentMethodEn,
-            payment_status_th: '✅ ชำระครบแล้ว',
-            payment_status_en: '✅ Paid in Full',
-            partial_note: '',
-          }
-        );
-
-        const pushRes = await fetch('/api/line/push', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mode: 'receipt_image',
+        try {
+          await renderUploadAndRecordRoom(targetRoom, false);
+          results.push({
             roomNo: targetRoom.room_no,
-            imageUrl: publicReceiptUrl,
-            period,
-            receiptText: receiptCaptionText,
-          }),
-        });
-
-        const pushJson = await pushRes.json();
-        if (!pushRes.ok) throw new Error(pushJson.error || 'ส่ง LINE ไม่สำเร็จ');
-
-        results.push({
-          roomNo: targetRoom.room_no,
-          success: true,
-          message: `ส่งรูปใบเสร็จเข้า LINE สำเร็จ`,
-        });
-      } catch (err: any) {
-        console.error(`Batch send receipt error for room ${targetRoom.room_no}:`, err);
-        results.push({
-          roomNo: targetRoom.room_no,
-          success: false,
-          message: err.message || 'เกิดข้อผิดพลาดในการส่ง',
-        });
+            success: true,
+            message: 'สร้างรูปเก็บไว้แล้ว (0 โควต้า)',
+          });
+        } catch (err: any) {
+          console.error(`Save receipt error for room ${targetRoom.room_no}:`, err);
+          results.push({
+            roomNo: targetRoom.room_no,
+            success: false,
+            message: err?.message || 'เกิดข้อผิดพลาดในการสร้างรูป',
+          });
+        }
+        setSendLogs([...results]);
+      }
+    } else {
+      // Packed Push Mode: group rooms by line_user_id and send <= 5 message objects per Push
+      const groupedMap = new Map<string, Room[]>();
+      for (const r of roomsToProcess) {
+        const uid = (r.line_user_id || '').trim();
+        if (!uid) continue;
+        const list = groupedMap.get(uid) || [];
+        list.push(r);
+        groupedMap.set(uid, list);
       }
 
-      setSendLogs([...results]);
+      const groupEntries = Array.from(groupedMap.entries());
+      for (const [lineUserId, groupRooms] of groupEntries) {
+        const uploadedItems: Array<{
+          targetRoom: Room;
+          log: MeterLog | undefined;
+          bill: ReturnType<typeof calculateBillWithAutoLateFee>['bill'];
+          receiptNo: string;
+          paidMethod: string;
+          publicReceiptUrl: string;
+        }> = [];
+
+        for (const targetRoom of groupRooms) {
+          processedCount++;
+          setProgress({
+            current: processedCount,
+            total: roomsToProcess.length,
+            currentRoom: formatRoomNo(targetRoom.room_no),
+          });
+          try {
+            const item = await renderUploadAndRecordRoom(targetRoom, true);
+            uploadedItems.push(item);
+          } catch (err: any) {
+            console.error(`Batch render receipt error for room ${targetRoom.room_no}:`, err);
+            results.push({
+              roomNo: targetRoom.room_no,
+              success: false,
+              message: err?.message || 'เกิดข้อผิดพลาดในการสร้างรูป',
+            });
+            setSendLogs([...results]);
+          }
+        }
+
+        if (uploadedItems.length === 0) continue;
+
+        try {
+          let captionText = '';
+          if (uploadedItems.length === 1) {
+            const single = uploadedItems[0];
+            const isDepositSettlement = single.log?.paid_type === 'หักจากเงินฝากล่วงหน้า';
+            const isCash =
+              !isDepositSettlement &&
+              (single.log?.paid_type === 'cash' || single.log?.paid_type === 'เงินสด');
+            const paymentMethodTh = isDepositSettlement
+              ? 'หักจากเงินฝากล่วงหน้า'
+              : isCash
+              ? 'เงินสด'
+              : 'โอนเงิน';
+            const paymentMethodEn = isDepositSettlement
+              ? 'Prepaid Deposit Deduction'
+              : isCash
+              ? 'Cash'
+              : 'Bank Transfer';
+            const paidDateObj = single.log?.paid_timestamp
+              ? new Date(single.log.paid_timestamp)
+              : new Date();
+            const paidDateTh = paidDateObj.toLocaleDateString('th-TH', {
+              timeZone: 'Asia/Bangkok',
+            });
+            const paidDateEn = paidDateObj.toLocaleDateString('en-GB', {
+              timeZone: 'Asia/Bangkok',
+            });
+            captionText = renderTemplatePrimaryText(
+              config.LINE_RECEIPT_CAPTION,
+              DEFAULT_LINE_TEMPLATES.LINE_RECEIPT_CAPTION.defaultBubbles,
+              {
+                condo_name: condoName,
+                room_no: formatBillRoomNo(single.targetRoom.room_no),
+                period,
+                receipt_no: single.receiptNo,
+                paid_amount: single.bill.total_amount.toLocaleString('th-TH', {
+                  minimumFractionDigits: 2,
+                }),
+                payment_date: paidDateTh,
+                payment_date_th: paidDateTh,
+                payment_date_en: paidDateEn,
+                payment_method: single.paidMethod,
+                payment_method_th: paymentMethodTh,
+                payment_method_en: paymentMethodEn,
+                payment_status_th: '✅ ชำระครบแล้ว',
+                payment_status_en: '✅ Paid in Full',
+                partial_note: '',
+              }
+            );
+          } else {
+            const groupTotal = uploadedItems.reduce(
+              (sum, x) => sum + x.bill.total_amount,
+              0
+            );
+            const itemLines = uploadedItems.map(
+              (x) =>
+                `• ห้อง ${formatBillRoomNo(x.targetRoom.room_no)} — ${x.bill.total_amount.toLocaleString('th-TH', {
+                  minimumFractionDigits: 2,
+                })} บ. (${x.receiptNo})`
+            );
+            captionText = [
+              `🧾 ใบเสร็จรับเงินรวม ${uploadedItems.length} ห้อง / Official Receipts (${uploadedItems.length} Rooms)`,
+              `${condoName} • รอบบิล / Period: ${period}`,
+              '',
+              ...itemLines,
+              '',
+              `💰 ยอดรับชำระรวมทั้งหมด / Grand Total: ${groupTotal.toLocaleString('th-TH', {
+                minimumFractionDigits: 2,
+              })} บาท (THB)`,
+              `✅ ชำระครบแล้ว / Paid in Full • ขอบพระคุณครับ 🙏`,
+            ].join('\n');
+          }
+
+          const pushRes = await fetch('/api/line/push', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              mode: 'receipt_batch_images',
+              lineUserId,
+              period,
+              roomNos: uploadedItems.map((x) => x.targetRoom.room_no),
+              imageUrls: uploadedItems.map((x) => x.publicReceiptUrl),
+              captionText,
+            }),
+          });
+
+          const pushJson = await pushRes.json();
+          if (!pushRes.ok || !pushJson.success) {
+            throw new Error(pushJson.error || 'ส่ง LINE ไม่สำเร็จ');
+          }
+
+          const usedCalls = Number(pushJson.pushCallsUsed) || 1;
+          pushCallsTotal += usedCalls;
+
+          for (const item of uploadedItems) {
+            results.push({
+              roomNo: item.targetRoom.room_no,
+              success: true,
+              message:
+                uploadedItems.length > 1
+                  ? `ส่งแบบแพ็กรวมแล้ว (${usedCalls} Push / ${uploadedItems.length} ห้อง)`
+                  : 'ส่งรูปใบเสร็จเข้า LINE สำเร็จ',
+            });
+          }
+        } catch (err: any) {
+          console.error('Batch packed push error:', err);
+          for (const item of uploadedItems) {
+            results.push({
+              roomNo: item.targetRoom.room_no,
+              success: false,
+              message: `${err?.message || 'ส่ง LINE ไม่สำเร็จ'} (บันทึกรูปไว้แล้ว)`,
+            });
+          }
+        }
+
+        setSendLogs([...results]);
+      }
     }
 
+    setRenderRoom(null);
+    setTotalPushCallsSent(pushCallsTotal);
     setIsSending(false);
     setIsFinished(true);
+    fetchLineQuota();
     onSuccess();
   };
 
@@ -281,6 +497,44 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
 
         {/* Modal Body */}
         <div className="p-4 overflow-y-auto space-y-3.5 text-xs flex-1">
+          {/* Live LINE Quota Banner */}
+          <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-slate-700 font-semibold">
+              <span>📊 โควต้า LINE เดือนนี้:</span>
+              {quotaLoading ? (
+                <span className="text-slate-400">กำลังตรวจสอบ...</span>
+              ) : quotaInfo && quotaInfo.limit !== null ? (
+                <span className="font-mono">
+                  ใช้ไป <b className="text-slate-900">{quotaInfo.used}</b> / {quotaInfo.limit} • คงเหลือ{' '}
+                  <b className={(quotaInfo.remaining ?? 0) < 30 ? 'text-rose-600' : 'text-emerald-700'}>
+                    {quotaInfo.remaining}
+                  </b>{' '}
+                  ข้อความ
+                </span>
+              ) : quotaError ? (
+                <span className="text-amber-700 text-[11px]">{quotaError}</span>
+              ) : (
+                <span className="text-emerald-700">ไม่จำกัด</span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={fetchLineQuota}
+              disabled={quotaLoading || isSending}
+              className="text-[11px] text-blue-600 hover:underline font-bold disabled:opacity-40 cursor-pointer"
+            >
+              รีเฟรช
+            </button>
+          </div>
+
+          {quotaInfo &&
+            quotaInfo.remaining !== null &&
+            pushSummary.estimatedPushCalls > quotaInfo.remaining && (
+              <div className="p-2.5 bg-amber-50 border border-amber-300 text-amber-900 rounded-xl text-[11px] font-bold">
+                ⚠️ โควต้า LINE คงเหลือ ({quotaInfo.remaining}) ไม่พอสำหรับ {pushSummary.estimatedPushCalls} Push — แนะนำใช้ปุ่ม &quot;สร้างรูปเก็บไว้ (0 โควต้า)&quot; แทน
+              </div>
+            )}
+
           {/* Filter Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
             <div className="flex gap-1.5">
@@ -327,8 +581,17 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
               <button
                 type="button"
                 disabled={isSending}
+                onClick={selectAllLinked}
+                className="text-emerald-700 hover:underline font-bold cursor-pointer"
+              >
+                เลือกที่มี LINE
+              </button>
+              <span className="text-slate-300">|</span>
+              <button
+                type="button"
+                disabled={isSending}
                 onClick={selectAll}
-                className="text-blue-600 hover:underline font-bold"
+                className="text-blue-600 hover:underline font-bold cursor-pointer"
               >
                 เลือกทั้งหมด
               </button>
@@ -337,9 +600,9 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
                 type="button"
                 disabled={isSending}
                 onClick={deselectAll}
-                className="text-slate-500 hover:underline font-bold"
+                className="text-slate-500 hover:underline font-bold cursor-pointer"
               >
-                ยกเลิกทั้งหมด
+                ล้าง
               </button>
             </div>
           </div>
@@ -370,11 +633,16 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
             <div className="p-3.5 bg-emerald-50 border border-emerald-300 rounded-xl text-emerald-900 space-y-1">
               <div className="font-bold flex items-center gap-1.5 text-sm">
                 <span>🎉</span>
-                <span>ส่งรูปใบเสร็จเข้า LINE เสร็จสิ้นแล้ว!</span>
+                <span>
+                  {lastRunMode === 'save_only'
+                    ? 'สร้างรูปใบเสร็จเก็บไว้เสร็จสิ้นแล้ว!'
+                    : 'ส่งรูปใบเสร็จเข้า LINE เสร็จสิ้นแล้ว!'}
+                </span>
               </div>
               <div className="text-xs">
                 สำเร็จ: <b className="text-emerald-700">{successCount}</b> ห้อง • ไม่สำเร็จ:{' '}
-                <b className="text-rose-600">{failCount}</b> ห้อง
+                <b className="text-rose-600">{failCount}</b> ห้อง • ใช้โควต้า LINE จริง:{' '}
+                <b className="text-blue-700 font-mono">{totalPushCallsSent}</b> ข้อความ
               </div>
             </div>
           )}
@@ -389,8 +657,9 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
                       type="checkbox"
                       disabled={isSending}
                       checked={
-                        selectedRoomNos.length > 0 &&
-                        selectedRoomNos.length === displayedRooms.filter((r) => !!r.line_user_id).length
+                        displayedRooms.length > 0 &&
+                        selectedRoomNos.length >= displayedRooms.length &&
+                        displayedRooms.every((r) => selectedRoomNos.includes(r.room_no))
                       }
                       onChange={(e) => (e.target.checked ? selectAll() : deselectAll())}
                     />
@@ -427,7 +696,7 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
                         <td className="p-2 text-center">
                           <input
                             type="checkbox"
-                            disabled={isSending || !hasLine}
+                            disabled={isSending}
                             checked={isSelected}
                             onChange={() => toggleRoom(room.room_no)}
                           />
@@ -489,35 +758,58 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
 
         {/* Modal Footer */}
         <div className="bg-slate-50 px-5 py-3 border-t flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="text-slate-600">
-            เลือกไว้:{' '}
-            <b className="text-blue-700 font-mono text-sm">{selectedRoomNos.length}</b> / {displayedRooms.length} ห้อง
+          <div className="text-slate-600 flex flex-wrap items-center gap-1.5">
+            <span>
+              เลือก <b className="text-blue-700 font-mono text-sm">{selectedRoomNos.length}</b> ห้อง • ส่ง LINE จริง{' '}
+              <b className="text-emerald-700 font-mono text-sm">{pushSummary.estimatedPushCalls}</b> Push
+            </span>
+            {pushSummary.savedQuotaCount > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                ประหยัด {pushSummary.savedQuotaCount} โควต้า!
+              </span>
+            )}
           </div>
 
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               disabled={isSending}
               onClick={onClose}
-              className="px-4 py-2 border border-slate-300 rounded-xl font-bold text-slate-700 hover:bg-slate-100 transition"
+              className="px-3.5 py-2 border border-slate-300 rounded-xl font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
             >
               {isFinished ? 'ปิดหน้าต่าง' : 'ยกเลิก'}
             </button>
 
             {!isFinished && (
-              <button
-                type="button"
-                disabled={isSending || selectedRoomNos.length === 0}
-                onClick={handleStartBatchSend}
-                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold rounded-xl shadow-xs transition flex items-center gap-1.5"
-              >
-                <span>📲</span>
-                <span>
-                  {isSending
-                    ? 'กำลังส่งรูปใบเสร็จ...'
-                    : `เริ่มส่งรูปใบเสร็จ (${selectedRoomNos.length} ห้อง)`}
-                </span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={isSending || selectedRoomNos.length === 0}
+                  onClick={() => handleRunBatch(false)}
+                  className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 disabled:opacity-40 font-bold rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span>🖼️</span>
+                  <span>
+                    {isSending && lastRunMode === 'save_only'
+                      ? 'กำลังสร้างรูป...'
+                      : 'สร้างรูปเก็บไว้ (0 โควต้า)'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSending || pushSummary.linkedSelectedCount === 0}
+                  onClick={() => handleRunBatch(true)}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span>📲</span>
+                  <span>
+                    {isSending && lastRunMode === 'push'
+                      ? 'กำลังแพ็กและส่ง...'
+                      : `แพ็กรวมและส่ง LINE (${pushSummary.estimatedPushCalls} Push)`}
+                  </span>
+                </button>
+              </>
             )}
           </div>
         </div>
