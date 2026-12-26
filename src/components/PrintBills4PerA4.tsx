@@ -4,6 +4,19 @@
 // Version 2.33 - Official Bill Room No (674/1), Owner Name on Header & Separate 2-Pocket Prepaid Lines
 
 import React, { useState, useMemo } from 'react';
+import {
+  FileText,
+  Receipt,
+  LayoutGrid,
+  Columns2,
+  CheckSquare,
+  Clock,
+  PhoneOff,
+  AlertCircle,
+  Filter,
+  Printer,
+  X,
+} from 'lucide-react';
 import { BillCalculationResult, CondoConfig, Room, MeterLog } from '@/types/condo';
 import { generateBillReceiptNo, getLogPaymentSummary, PriorUnpaidSummary } from '@/utils/billing';
 
@@ -175,145 +188,185 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm overflow-y-auto print:static print:inset-auto print:z-auto print:bg-white print:overflow-visible print:backdrop-blur-none">
-      {/* Top Bar for Screen Preview */}
-      <div className="sticky top-0 z-50 bg-white border-b px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm print:hidden">
-        <div>
-          <h2 className="font-bold text-slate-800 text-base sm:text-lg">
-            {docType === 'receipt'
-              ? '🧾 พิมพ์ใบเสร็จรับเงินขาว-ดำ (RECEIPT)'
-              : '🖨️ พิมพ์ใบแจ้งหนี้ขาว-ดำ (INVOICE)'}{' '}
-            (แสดง {filteredBills.length} ห้อง / {totalPages} แผ่น A4)
-          </h2>
-          <p className="text-xs text-slate-500">
-            โหมดพิมพ์ขาว-ดำคมชัด • จัดหน้า {billsPerPage} ใบต่อ 1 แผ่น A4{' '}
-            {is2Up ? '(ขนาด A5 ตัวใหญ่พิเศษ อ่านง่ายสุด)' : '(ตัวหนังสือใหญ่กระชับ ประหยัดกระดาษ)'} พร้อมเส้นประตัดแจก
-          </p>
-        </div>
-
-        {/* Print Filter Controls */}
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <select
-            value={docType}
-            onChange={(e) => setDocType(e.target.value as 'invoice' | 'receipt')}
-            className="border-2 border-slate-800 rounded-lg px-2.5 py-1.5 bg-slate-100 font-bold text-slate-900"
-          >
-            <option value="invoice">📄 ใบแจ้งหนี้ (INVOICE - ขาวดำ)</option>
-            <option value="receipt">🧾 ใบเสร็จรับเงิน (RECEIPT - ขาวดำ)</option>
-          </select>
-
-          {/* Page Density Toggle: 4-up vs 2-up (A5 Extra-Large) */}
-          <div className="inline-flex rounded-lg border-2 border-slate-800 overflow-hidden bg-slate-100 font-bold">
-            <button
-              type="button"
-              onClick={() => setBillsPerPage(4)}
-              className={`px-3 py-1.5 transition cursor-pointer ${
-                billsPerPage === 4 ? 'bg-slate-900 text-white' : 'text-slate-800 hover:bg-slate-200'
-              }`}
-              title="พิมพ์ 4 ใบต่อ 1 แผ่น A4 (ประหยัดกระดาษ ฟอนต์ใหญ่กระชับ)"
-            >
-              4 ใบ / A4
-            </button>
-            <button
-              type="button"
-              onClick={() => setBillsPerPage(2)}
-              className={`px-3 py-1.5 transition cursor-pointer ${
-                billsPerPage === 2 ? 'bg-slate-900 text-white' : 'text-slate-800 hover:bg-slate-200'
-              }`}
-              title="พิมพ์ 2 ใบต่อ 1 แผ่น A4 (ขนาด A5 ตัวหนังสือใหญ่พิเศษ)"
-            >
-              2 ใบ / A4 (A5 ใหญ่)
-            </button>
-          </div>
-
-          {preselectedRoomNos.length > 0 && (
-            <label className="flex items-center gap-1.5 bg-slate-200 text-slate-900 px-3 py-1.5 rounded-lg cursor-pointer font-bold">
-              <input
-                type="checkbox"
-                checked={onlySelected}
-                onChange={(e) => setOnlySelected(e.target.checked)}
-                className="rounded text-slate-900"
-              />
-              <span>เฉพาะห้องที่เลือก ({preselectedRoomNos.length} ห้อง)</span>
-            </label>
-          )}
-
-          {docType === 'invoice' && (
-            <>
-              <label className="flex items-center gap-1.5 bg-amber-50 border border-amber-300 text-amber-900 px-3 py-1.5 rounded-lg cursor-pointer font-bold">
-                <input
-                  type="checkbox"
-                  checked={onlyUnpaid}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setOnlyUnpaid(checked);
-                    if (checked) setExcludeProblemRooms(false);
-                  }}
-                  className="rounded text-amber-700"
-                />
-                <span>⏳ เฉพาะยังไม่ชำระ</span>
-              </label>
-              <label className="flex items-center gap-1.5 bg-rose-50 border border-rose-300 text-rose-900 px-3 py-1.5 rounded-lg cursor-pointer font-bold">
-                <input
-                  type="checkbox"
-                  checked={onlyNoLine}
-                  onChange={(e) => setOnlyNoLine(e.target.checked)}
-                  className="rounded text-rose-700"
-                />
-                <span>📵 เฉพาะไม่มี LINE</span>
-              </label>
-              <label className="flex items-center gap-1.5 bg-red-50 border border-red-300 text-red-900 px-3 py-1.5 rounded-lg cursor-pointer font-bold">
-                <input
-                  type="checkbox"
-                  checked={onlyWithPriorArrears}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setOnlyWithPriorArrears(checked);
-                    if (checked) setExcludeProblemRooms(false);
-                  }}
-                  className="rounded text-red-700"
-                />
-                <span>🔴 เฉพาะมีค้างรอบก่อน ({priorArrearsRoomCount})</span>
-              </label>
-            </>
-          )}
-
-          {!onlySelected && (
-            <>
-              <label className="flex items-center gap-1.5 bg-slate-100 px-3 py-1.5 rounded-lg cursor-pointer font-medium text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={excludeProblemRooms}
-                  onChange={(e) => setExcludeProblemRooms(e.target.checked)}
-                  className="rounded text-slate-900"
-                />
-                <span>ข้ามห้องมีปัญหา</span>
-              </label>
-
+      {/* Top Bar for Screen Preview (Single-Row Icon + Label Toolbar) */}
+      <div className="sticky top-0 z-50 bg-[#EDF2F7] border-b border-[#D9E2EC] px-4 py-2.5 shadow-sm print:hidden">
+        <div className="max-w-7xl mx-auto flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-bold text-[#1E3A5F] text-sm sm:text-base">
+              {docType === 'receipt'
+                ? '🧾 พิมพ์ใบเสร็จรับเงินขาว-ดำ (RECEIPT)'
+                : '🖨️ พิมพ์ใบแจ้งหนี้ขาว-ดำ (INVOICE)'}{' '}
+              <span className="text-xs font-mono text-[#52657A]">
+                ({filteredBills.length} ห้อง / {totalPages} แผ่น A4)
+              </span>
+            </h2>
+            {!onlySelected && (
               <input
                 type="text"
                 value={roomSearch}
                 onChange={(e) => setRoomSearch(e.target.value)}
                 placeholder="🔍 ค้นหาเลขห้อง..."
-                className="border rounded-lg px-2.5 py-1.5 w-36 bg-white"
+                className="border border-[#D9E2EC] rounded-xl px-3 py-1.5 w-40 bg-white text-xs text-[#1E3A5F] outline-none focus:border-[#1E3A5F]"
               />
-            </>
-          )}
+            )}
+          </div>
 
-          <button
-            onClick={() => window.print()}
-            className="px-4 py-2 bg-slate-900 hover:bg-black text-white font-bold rounded-lg shadow flex items-center gap-1.5 text-xs sm:text-sm cursor-pointer"
-          >
-            <span>🖨️ สั่งพิมพ์ขาว-ดำ / บันทึก PDF</span>
-          </button>
-
-          {onClose && (
+          {/* Single-Row Evenly-Spaced Icon Controls with Labels Underneath */}
+          <div className="flex items-stretch gap-1.5 overflow-x-auto pb-0.5 text-[10.5px]">
+            {/* Doc Type Toggle */}
             <button
-              onClick={onClose}
-              className="px-3 py-2 border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg text-xs sm:text-sm font-medium cursor-pointer"
+              type="button"
+              onClick={() => setDocType(docType === 'invoice' ? 'receipt' : 'invoice')}
+              title="สลับระหว่าง ใบแจ้งหนี้ (INVOICE) และ ใบเสร็จรับเงิน (RECEIPT)"
+              className="flex-1 min-w-[78px] px-2 py-1.5 rounded-xl border border-[#D9E2EC] bg-white hover:bg-[#D9E2EC] text-[#1E3A5F] font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer"
             >
-              ปิดหน้าต่าง
+              {docType === 'invoice' ? <FileText className="w-4 h-4 text-[#1E3A5F]" /> : <Receipt className="w-4 h-4 text-[#52657A]" />}
+              <span className="whitespace-nowrap">{docType === 'invoice' ? 'ใบแจ้งหนี้' : 'ใบเสร็จ'}</span>
             </button>
-          )}
+
+            {/* 4-up vs 2-up */}
+            <button
+              type="button"
+              onClick={() => setBillsPerPage(4)}
+              title="พิมพ์ 4 ใบต่อ 1 แผ่น A4"
+              className={`flex-1 min-w-[72px] px-2 py-1.5 rounded-xl border font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                billsPerPage === 4
+                  ? 'bg-[#1E3A5F] text-[#EDF2F7] border-[#162D4A] shadow-xs'
+                  : 'bg-white text-[#1E3A5F] border-[#D9E2EC] hover:bg-[#D9E2EC]'
+              }`}
+            >
+              <LayoutGrid className="w-4 h-4" />
+              <span className="whitespace-nowrap">4 ใบ / A4</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setBillsPerPage(2)}
+              title="พิมพ์ 2 ใบต่อ 1 แผ่น A4 (ขนาด A5 ใหญ่)"
+              className={`flex-1 min-w-[78px] px-2 py-1.5 rounded-xl border font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                billsPerPage === 2
+                  ? 'bg-[#1E3A5F] text-[#EDF2F7] border-[#162D4A] shadow-xs'
+                  : 'bg-white text-[#1E3A5F] border-[#D9E2EC] hover:bg-[#D9E2EC]'
+              }`}
+            >
+              <Columns2 className="w-4 h-4" />
+              <span className="whitespace-nowrap">2 ใบ / A4</span>
+            </button>
+
+            {preselectedRoomNos.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setOnlySelected(!onlySelected)}
+                title={`เฉพาะห้องที่เลือก (${preselectedRoomNos.length} ห้อง)`}
+                className={`flex-1 min-w-[82px] px-2 py-1.5 rounded-xl border font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                  onlySelected
+                    ? 'bg-[#1E3A5F] text-white border-[#162D4A] shadow-xs'
+                    : 'bg-white text-[#334E68] border-[#D9E2EC] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <div className="flex items-center gap-1">
+                  <CheckSquare className="w-4 h-4" />
+                  <span className="font-mono text-[10px]">{preselectedRoomNos.length}</span>
+                </div>
+                <span className="whitespace-nowrap">ที่เลือก</span>
+              </button>
+            )}
+
+            {docType === 'invoice' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !onlyUnpaid;
+                    setOnlyUnpaid(next);
+                    if (next) setExcludeProblemRooms(false);
+                  }}
+                  title="เฉพาะห้องที่ยังไม่ชำระ"
+                  className={`flex-1 min-w-[78px] px-2 py-1.5 rounded-xl border font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                    onlyUnpaid
+                      ? 'bg-[#1E3A5F] text-white border-[#162D4A] shadow-xs'
+                      : 'bg-white text-[#334E68] border-[#D9E2EC] hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  <Clock className="w-4 h-4" />
+                  <span className="whitespace-nowrap">ยังไม่ชำระ</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setOnlyNoLine(!onlyNoLine)}
+                  title="เฉพาะห้องที่ไม่มี LINE"
+                  className={`flex-1 min-w-[78px] px-2 py-1.5 rounded-xl border font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                    onlyNoLine
+                      ? 'bg-[#1E3A5F] text-white border-[#162D4A] shadow-xs'
+                      : 'bg-white text-[#334E68] border-[#D9E2EC] hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  <PhoneOff className="w-4 h-4" />
+                  <span className="whitespace-nowrap">ไม่มี LINE</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !onlyWithPriorArrears;
+                    setOnlyWithPriorArrears(next);
+                    if (next) setExcludeProblemRooms(false);
+                  }}
+                  title={`เฉพาะมีค้างรอบก่อน (${priorArrearsRoomCount} ห้อง)`}
+                  className={`flex-1 min-w-[82px] px-2 py-1.5 rounded-xl border font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                    onlyWithPriorArrears
+                      ? 'bg-[#1E3A5F] text-white border-[#162D4A] shadow-xs'
+                      : 'bg-white text-[#334E68] border-[#D9E2EC] hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  <div className="flex items-center gap-1">
+                    <AlertCircle className="w-4 h-4" />
+                    <span className="font-mono text-[10px]">{priorArrearsRoomCount}</span>
+                  </div>
+                  <span className="whitespace-nowrap">ค้างรอบก่อน</span>
+                </button>
+              </>
+            )}
+
+            {!onlySelected && (
+              <button
+                type="button"
+                onClick={() => setExcludeProblemRooms(!excludeProblemRooms)}
+                title="ข้ามห้องมีปัญหา"
+                className={`flex-1 min-w-[78px] px-2 py-1.5 rounded-xl border font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                  excludeProblemRooms
+                    ? 'bg-[#1E3A5F] text-white border-[#162D4A] shadow-xs'
+                    : 'bg-white text-[#334E68] border-[#D9E2EC] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <Filter className="w-4 h-4" />
+                <span className="whitespace-nowrap">ข้ามห้องปัญหา</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              title="สั่งพิมพ์ขาว-ดำ / บันทึก PDF"
+              className="flex-1 min-w-[82px] px-2 py-1.5 rounded-xl bg-[#1E3A5F] hover:bg-[#162D4A] text-[#EDF2F7] border border-[#162D4A] font-bold shadow-xs flex flex-col items-center justify-center gap-1 transition cursor-pointer"
+            >
+              <Printer className="w-4 h-4" />
+              <span className="whitespace-nowrap">พิมพ์ / PDF</span>
+            </button>
+
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                title="ปิดหน้าต่าง"
+                className="flex-1 min-w-[68px] px-2 py-1.5 rounded-xl border border-[#D9E2EC] bg-white hover:bg-rose-50 hover:text-rose-700 text-[#1E3A5F] font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+                <span className="whitespace-nowrap">ปิด</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

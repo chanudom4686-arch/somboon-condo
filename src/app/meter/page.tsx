@@ -139,20 +139,22 @@ export default function StaffMeterReadingPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-800 pb-12">
-      {/* Top Mobile App Bar */}
-      <header className="bg-slate-900 text-white sticky top-0 z-40 shadow-md">
+    <div className="min-h-screen bg-[#EDF2F7] text-[#1E3A5F] pb-12">
+      {/* Top Mobile App Bar (Mocha Bean) */}
+      <header className="bg-[#1E3A5F] text-[#EDF2F7] sticky top-0 z-40 shadow-sm border-b border-[#162D4A]">
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <span className="text-2xl">📱</span>
+            <div className="w-9 h-9 rounded-xl bg-[#D9E2EC] text-[#1E3A5F] flex items-center justify-center text-lg shadow-xs">
+              📱
+            </div>
             <div>
-              <h1 className="font-bold text-base leading-tight text-white">{condoName}</h1>
-              <p className="text-xs text-sky-400 font-medium">แอปจดมิเตอร์น้ำ (พนักงาน) • v1.10</p>
+              <h1 className="font-bold text-base leading-tight text-[#EDF2F7]">{condoName}</h1>
+              <p className="text-xs text-[#D9E2EC] font-medium">แอปจดมิเตอร์น้ำ (พนักงาน) • v1.10</p>
             </div>
           </div>
           <div className="text-right">
-            <span className="text-[10px] text-slate-400 block">รอบบิล</span>
-            <span className="text-xs font-bold text-sky-400 font-mono bg-slate-800 px-2 py-0.5 rounded border border-slate-700">
+            <span className="text-[10px] text-[#D9E2EC] block">รอบบิล</span>
+            <span className="text-xs font-bold text-[#D9E2EC] font-mono bg-[#162D4A] px-2.5 py-1 rounded-lg border border-[#52657A]/60">
               {period || 'รอโหลด'}
             </span>
           </div>
@@ -162,9 +164,9 @@ export default function StaffMeterReadingPage() {
       {/* Main Container */}
       <main className="max-w-3xl mx-auto px-3 py-4 space-y-3">
         {loading ? (
-          <div className="flex flex-col items-center justify-center py-20 text-slate-400">
-            <div className="w-9 h-9 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-3" />
-            <p className="text-sm">กำลังโหลดข้อมูลห้อง...</p>
+          <div className="flex flex-col items-center justify-center py-20 text-[#52657A]">
+            <div className="w-9 h-9 border-4 border-[#1E3A5F] border-t-transparent rounded-full animate-spin mb-3" />
+            <p className="text-sm font-medium">กำลังโหลดข้อมูลห้อง...</p>
           </div>
         ) : loadError || !period ? (
           <div className="bg-rose-50 border border-rose-300 text-rose-900 p-6 rounded-2xl shadow-sm text-center space-y-3 mt-6">
@@ -184,12 +186,12 @@ export default function StaffMeterReadingPage() {
         ) : (
           <>
             {/* Progress Card */}
-            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
-              <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="bg-white p-4 rounded-2xl shadow-xs border border-[#D9E2EC]/90">
+              <div className="flex items-center justify-between gap-2 mb-2.5">
                 <div>
-                  <div className="text-xs text-slate-500">ความคืบหน้าการจดมิเตอร์</div>
-                  <div className="text-lg font-bold text-slate-800">
-                    จดแล้ว <span className="text-blue-600 font-mono">{readCount}</span> / {totalCount} มิเตอร์ ({readPercentage}%)
+                  <div className="text-xs text-[#52657A] font-medium">ความคืบหน้าการจดมิเตอร์</div>
+                  <div className="text-lg font-bold text-[#1E3A5F]">
+                    จดแล้ว <span className="text-[#52657A] font-mono">{readCount}</span> / {totalCount} มิเตอร์ ({readPercentage}%)
                   </div>
                 </div>
                 <button
@@ -199,35 +201,35 @@ export default function StaffMeterReadingPage() {
                     if (next) setReadingRoom(next);
                     else alert('ยอดเยี่ยม! คุณจดมิเตอร์ครบทุกห้องแล้ว 🎉');
                   }}
-                  className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs rounded-xl shadow flex items-center gap-1.5 transition"
+                  className="px-4 py-2.5 bg-[#1E3A5F] hover:bg-[#162D4A] active:scale-95 text-[#EDF2F7] font-bold text-xs rounded-xl shadow-xs flex items-center gap-1.5 transition cursor-pointer"
                 >
                   ▶ ไปห้องที่ยังไม่จด
                 </button>
               </div>
 
-              <div className="w-full bg-slate-100 h-3 rounded-full overflow-hidden">
+              <div className="w-full bg-[#D9E2EC] h-3 rounded-full overflow-hidden">
                 <div
-                  className="bg-gradient-to-r from-blue-500 to-sky-400 h-full rounded-full transition-all duration-300"
+                  className="bg-gradient-to-r from-[#52657A] to-[#1E3A5F] h-full rounded-full transition-all duration-300"
                   style={{ width: `${readPercentage}%` }}
                 />
               </div>
             </div>
 
             {/* Search & Read Status Filter */}
-            <div className="bg-white p-3 rounded-2xl shadow-sm border border-slate-200 space-y-2 text-xs">
+            <div className="bg-white p-3.5 rounded-2xl shadow-xs border border-[#D9E2EC]/90 space-y-2.5 text-xs">
               <div className="relative">
-                <span className="absolute left-3 top-2.5 text-slate-400 text-sm">🔍</span>
+                <span className="absolute left-3.5 top-2.5 text-[#52657A] text-sm">🔍</span>
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="พิมพ์เลขห้องเพื่อค้นหา เช่น 005, 64-65, 144-145..."
-                  className="w-full pl-9 pr-8 py-2.5 bg-slate-50 border rounded-xl outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                  className="w-full pl-10 pr-8 py-2.5 bg-[#EDF2F7] border border-[#D9E2EC] rounded-xl outline-none focus:bg-white focus:border-[#1E3A5F] focus:ring-2 focus:ring-[#52657A]/60 font-medium text-[#1E3A5F] placeholder:text-[#52657A]"
                 />
                 {searchQuery && (
                   <button
                     onClick={() => setSearchQuery('')}
-                    className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 text-sm"
+                    className="absolute right-3 top-2.5 text-[#52657A] hover:text-[#1E3A5F] text-sm cursor-pointer"
                   >
                     ✕
                   </button>
@@ -238,10 +240,10 @@ export default function StaffMeterReadingPage() {
                 <button
                   type="button"
                   onClick={() => setFilterStatus('all')}
-                  className={`py-2 text-center rounded-xl font-bold transition ${
+                  className={`py-2.5 text-center rounded-xl font-bold transition cursor-pointer border ${
                     filterStatus === 'all'
-                      ? 'bg-slate-800 text-white shadow-sm'
-                      : 'bg-slate-100 text-slate-600'
+                      ? 'bg-[#1E3A5F] text-white border-[#162D4A] shadow-xs'
+                      : 'bg-white text-[#334E68] border-[#D9E2EC] hover:bg-[#F8FAFC]'
                   }`}
                 >
                   ทั้งหมด ({rooms.length})
@@ -249,10 +251,10 @@ export default function StaffMeterReadingPage() {
                 <button
                   type="button"
                   onClick={() => setFilterStatus('unread')}
-                  className={`py-2 text-center rounded-xl font-bold transition ${
+                  className={`py-2.5 text-center rounded-xl font-bold transition cursor-pointer border ${
                     filterStatus === 'unread'
-                      ? 'bg-amber-600 text-white shadow-sm'
-                      : 'bg-slate-100 text-slate-600'
+                      ? 'bg-[#1E3A5F] text-white border-[#162D4A] shadow-xs'
+                      : 'bg-white text-[#334E68] border-[#D9E2EC] hover:bg-[#F8FAFC]'
                   }`}
                 >
                   ⏳ ยังไม่จด ({rooms.length - readCount})
@@ -260,10 +262,10 @@ export default function StaffMeterReadingPage() {
                 <button
                   type="button"
                   onClick={() => setFilterStatus('read')}
-                  className={`py-2 text-center rounded-xl font-bold transition ${
+                  className={`py-2.5 text-center rounded-xl font-bold transition cursor-pointer border ${
                     filterStatus === 'read'
-                      ? 'bg-emerald-600 text-white shadow-sm'
-                      : 'bg-slate-100 text-slate-600'
+                      ? 'bg-[#1E3A5F] text-white border-[#162D4A] shadow-xs'
+                      : 'bg-white text-[#334E68] border-[#D9E2EC] hover:bg-[#F8FAFC]'
                   }`}
                 >
                   ✅ จดแล้ว ({readCount})
@@ -271,12 +273,10 @@ export default function StaffMeterReadingPage() {
                 <button
                   type="button"
                   onClick={() => setFilterStatus('has_note')}
-                  className={`py-2 text-center rounded-xl font-bold transition ${
+                  className={`py-2.5 text-center rounded-xl font-bold transition cursor-pointer border ${
                     filterStatus === 'has_note'
-                      ? 'bg-violet-600 text-white shadow-sm'
-                      : noteCount > 0
-                      ? 'bg-amber-50 text-amber-900 border border-amber-300'
-                      : 'bg-slate-100 text-slate-600'
+                      ? 'bg-[#1E3A5F] text-white border-[#162D4A] shadow-xs'
+                      : 'bg-white text-[#334E68] border-[#D9E2EC] hover:bg-[#F8FAFC]'
                   }`}
                 >
                   📝 มีหมายเหตุ ({noteCount})
@@ -285,9 +285,9 @@ export default function StaffMeterReadingPage() {
             </div>
 
             {/* Room List */}
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {filteredRooms.length === 0 ? (
-                <div className="bg-white p-8 text-center text-slate-400 rounded-2xl border">
+                <div className="bg-white p-8 text-center text-[#52657A] rounded-2xl border border-[#D9E2EC]">
                   ไม่พบห้องที่ตรงกับเงื่อนไขค้นหา
                 </div>
               ) : (
@@ -303,39 +303,41 @@ export default function StaffMeterReadingPage() {
                     <div
                       key={room.room_no}
                       onClick={() => setReadingRoom(room)}
-                      className={`p-3 rounded-2xl border transition active:scale-[0.99] cursor-pointer flex items-center justify-between gap-3 shadow-sm ${
-                        isRead ? 'bg-emerald-50/50 border-emerald-300' : 'bg-white border-slate-200'
+                      className={`p-3.5 rounded-2xl border transition active:scale-[0.99] cursor-pointer flex items-center justify-between gap-3 shadow-xs ${
+                        isRead
+                          ? 'bg-[#D9E2EC]/45 border-[#52657A]'
+                          : 'bg-white border-[#D9E2EC]/90 hover:border-[#52657A]'
                       }`}
                     >
                       <div className="flex items-center gap-3">
                         <div
-                          className={`px-2.5 min-w-[48px] h-12 rounded-xl flex items-center justify-center font-bold font-mono text-sm shadow-sm shrink-0 ${
+                          className={`px-2.5 min-w-[52px] h-12 rounded-xl flex items-center justify-center font-bold font-mono text-sm shadow-xs shrink-0 ${
                             isRead
                               ? 'bg-emerald-600 text-white'
-                              : 'bg-slate-800 text-sky-400'
+                              : 'bg-[#1E3A5F] text-[#EDF2F7]'
                           }`}
                         >
                           {room.room_no === '064-065' ? '64-65' : room.room_no}
                         </div>
                         <div>
-                          <div className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                          <div className="font-bold text-[#1E3A5F] text-sm flex items-center gap-1.5">
                             <span>ห้อง {formatRoomNo(room.room_no)}</span>
                             {isPaired && (
-                              <span className="text-[10px] bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded font-bold">
+                              <span className="text-[10px] bg-[#D9E2EC] text-[#1E3A5F] px-1.5 py-0.5 rounded font-bold">
                                 ห้องคู่ (มิเตอร์เดียว)
                               </span>
                             )}
                           </div>
-                          <div className="text-xs text-slate-600 mt-0.5">
-                            ครั้งก่อน: <span className="font-mono font-bold">{prevM}</span>
+                          <div className="text-xs text-[#52657A] mt-0.5">
+                            ครั้งก่อน: <span className="font-mono font-bold text-[#1E3A5F]">{prevM}</span>
                             {isRead && (
                               <span className="ml-2 text-emerald-800 font-medium">
-                                ➔ ครั้งนี้: <b className="font-mono text-blue-700">{currM}</b> ({units} หน่วย)
+                                ➔ ครั้งนี้: <b className="font-mono text-[#1E3A5F]">{currM}</b> ({units} หน่วย)
                               </span>
                             )}
                           </div>
                           {log?.note?.trim() && (
-                            <div className="mt-1.5 inline-flex items-start gap-1 px-2 py-0.5 bg-amber-50 border border-amber-300 text-amber-950 rounded-lg text-[11px] font-medium max-w-full">
+                            <div className="mt-1.5 inline-flex items-start gap-1 px-2 py-0.5 bg-[#EDF2F7] border border-[#D9E2EC] text-[#1E3A5F] rounded-lg text-[11px] font-medium max-w-full">
                               <span className="shrink-0">📝</span>
                               <span className="break-words">หมายเหตุ: {log.note}</span>
                             </div>
@@ -348,7 +350,7 @@ export default function StaffMeterReadingPage() {
                           <img
                             src={log.meter_photo_url}
                             alt={`มิเตอร์ ${room.room_no}`}
-                            className="w-12 h-12 object-cover rounded-lg border border-emerald-300 shadow-xs shrink-0"
+                            className="w-12 h-12 object-cover rounded-lg border border-[#52657A] shadow-xs shrink-0"
                           />
                         )}
                         <div className="text-right">
@@ -357,14 +359,14 @@ export default function StaffMeterReadingPage() {
                               <span className="px-2.5 py-1 bg-emerald-100 text-emerald-800 text-[11px] font-bold rounded-full">
                                 ✅ จดแล้ว
                               </span>
-                              <span className="text-[10px] text-slate-500 mt-1 underline">
+                              <span className="text-[10px] text-[#52657A] mt-1 underline">
                                 {log?.meter_photo_url ? 'กดเพื่อดู/แก้ไข' : '⚠️ ยังไม่มีรูป (กดเพิ่ม)'}
                               </span>
                             </div>
                           ) : (
                             <button
                               type="button"
-                              className="px-3.5 py-2 bg-blue-600 text-white text-xs font-bold rounded-xl shadow-sm hover:bg-blue-700"
+                              className="px-3.5 py-2 bg-[#52657A] text-white text-xs font-bold rounded-xl shadow-xs hover:bg-[#1E3A5F] transition"
                             >
                               📸 จดมิเตอร์
                             </button>

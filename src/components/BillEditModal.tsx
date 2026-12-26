@@ -403,22 +403,22 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-      <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[95vh]">
+    <div className="fixed inset-0 z-50 bg-[#1E3A5F]/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+      <div className="bg-[#EDF2F7] w-full max-w-2xl rounded-2xl shadow-2xl border border-[#D9E2EC] overflow-hidden flex flex-col max-h-[95vh]">
         {/* Header */}
-        <div className="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between">
+        <div className="bg-[#1E3A5F] text-[#EDF2F7] px-5 py-3.5 flex items-center justify-between border-b border-[#162D4A]">
           <div>
-            <h3 className="text-base font-bold text-sky-400">
+            <h3 className="text-base font-bold text-[#EDF2F7]">
               ✏️ จัดการรายการบิล / เพิ่มค่าใช้จ่าย / ส่วนลด — ห้อง {formatRoomNo(room.room_no)}
             </h3>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-[#D9E2EC]">
               รอบบิล {period} • {room.room_type} ({room.owner_name || 'เจ้าของห้อง'})
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center"
+            className="w-8 h-8 rounded-full bg-[#162D4A] text-[#D9E2EC] hover:text-white flex items-center justify-center cursor-pointer transition"
           >
             ✕
           </button>

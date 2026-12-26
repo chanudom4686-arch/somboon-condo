@@ -5,6 +5,18 @@
 // Thai Buddhist-Era Dates, Cash/Transfer Breakdown, and Partial Payment Support
 
 import React, { useMemo, useState } from 'react';
+import {
+  Building2,
+  Users,
+  FileText,
+  Calendar,
+  Palette,
+  Contrast,
+  Type,
+  AArrowUp,
+  Printer,
+  X,
+} from 'lucide-react';
 import { Room, MeterLog, BillCalculationResult, CondoConfig } from '@/types/condo';
 import {
   formatRoomNo,
@@ -405,168 +417,172 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm overflow-y-auto print:static print:inset-auto print:z-auto print:bg-white print:overflow-visible print:backdrop-blur-none">
-      {/* Screen Top Bar */}
-      <div className="sticky top-0 z-50 bg-white border-b px-4 py-3 space-y-2.5 shadow-sm print:hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="font-bold text-slate-800 text-base sm:text-lg flex flex-wrap items-center gap-2">
+      {/* Screen Top Bar (Single-Row Icon + Label Toolbar) */}
+      <div className="sticky top-0 z-50 bg-[#EDF2F7] border-b border-[#D9E2EC] px-4 py-2.5 shadow-sm print:hidden">
+        <div className="max-w-7xl mx-auto flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-bold text-[#1E3A5F] text-sm sm:text-base flex items-center gap-2">
               <span>📋 บัญชีรายรับ-รายจ่าย &amp; รายงานส่งมอบนิติบุคคล</span>
               <span
-                className={`text-xs px-2.5 py-0.5 rounded-full font-bold ${
+                className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold ${
                   audience === 'resident'
-                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                    : 'bg-blue-100 text-blue-800 border border-blue-300'
+                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                    : 'bg-[#D9E2EC] text-[#1E3A5F] border border-[#52657A]'
                 }`}
               >
-                {audience === 'resident' ? '👥 ฉบับเจ้าของร่วม / ติดบอร์ด' : '🏢 ฉบับนิติบุคคล (เต็ม)'}
+                {audience === 'resident' ? 'ฉบับเจ้าของร่วม' : 'ฉบับนิติบุคคล'}
               </span>
             </h2>
-            <p className="text-xs text-slate-500">
-              {audience === 'resident'
-                ? 'สรุปภาพรวมรายรับ-รายจ่าย อ่านเข้าใจง่าย ตัวอักษรใหญ่ เหมาะสำหรับติดบอร์ดประกาศ'
-                : `รายงานรายละเอียดทางการเงินและสถานะครบ ${rooms.length} ห้องชุด สำหรับกรรมการนิติและผู้ตรวจสอบบัญชี`}
-            </p>
+
+            {reportType === 'monthly' && (
+              <select
+                value={selectedPeriod}
+                onChange={(e) => setSelectedPeriod(e.target.value)}
+                className="bg-white text-[#1E3A5F] font-bold text-xs px-3 py-1.5 rounded-xl border border-[#D9E2EC] outline-none cursor-pointer hover:border-[#1E3A5F]"
+                title="เลือกรอบเดือนที่ต้องการพิมพ์รายงาน"
+              >
+                {availablePeriods.map((p) => (
+                  <option key={p} value={p}>
+                    งวด {formatThaiPeriod(p)}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          {/* Single-Row Evenly-Spaced Icon Controls with Labels Underneath */}
+          <div className="flex items-stretch gap-1.5 overflow-x-auto pb-0.5 text-[10.5px]">
+            <button
+              type="button"
+              onClick={() => setAudience('juristic')}
+              title="ฉบับนิติบุคคล (เต็ม)"
+              className={`flex-1 min-w-[74px] px-2 py-1.5 rounded-xl border font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                audience === 'juristic'
+                  ? 'bg-[#1E3A5F] text-white border-[#162D4A] shadow-xs'
+                  : 'bg-white text-[#334E68] border-[#D9E2EC] hover:bg-[#F8FAFC]'
+              }`}
+            >
+              <Building2 className="w-4 h-4" />
+              <span className="whitespace-nowrap">นิติบุคคล</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAudience('resident')}
+              title="ฉบับเจ้าของร่วม / ติดบอร์ด"
+              className={`flex-1 min-w-[74px] px-2 py-1.5 rounded-xl border font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                audience === 'resident'
+                  ? 'bg-[#1E3A5F] text-white border-[#162D4A] shadow-xs'
+                  : 'bg-white text-[#334E68] border-[#D9E2EC] hover:bg-[#F8FAFC]'
+              }`}
+            >
+              <Users className="w-4 h-4" />
+              <span className="whitespace-nowrap">เจ้าของร่วม</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setReportType('monthly')}
+              title="รายงานประจำเดือน"
+              className={`flex-1 min-w-[70px] px-2 py-1.5 rounded-xl border font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                reportType === 'monthly'
+                  ? 'bg-[#1E3A5F] text-[#EDF2F7] border-[#162D4A] shadow-xs'
+                  : 'bg-white text-[#1E3A5F] border-[#D9E2EC] hover:bg-[#D9E2EC]'
+              }`}
+            >
+              <FileText className="w-4 h-4" />
+              <span className="whitespace-nowrap">รายเดือน</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setReportType('annual')}
+              title={`รายงานสรุปรายปี (${currentThaiYear})`}
+              className={`flex-1 min-w-[76px] px-2 py-1.5 rounded-xl border font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                reportType === 'annual'
+                  ? 'bg-[#1E3A5F] text-[#EDF2F7] border-[#162D4A] shadow-xs'
+                  : 'bg-white text-[#1E3A5F] border-[#D9E2EC] hover:bg-[#D9E2EC]'
+              }`}
+            >
+              <Calendar className="w-4 h-4" />
+              <span className="whitespace-nowrap">รายปี</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPrintMode('color')}
+              title="พิมพ์สี"
+              className={`flex-1 min-w-[68px] px-2 py-1.5 rounded-xl border font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                printMode === 'color'
+                  ? 'bg-[#1E3A5F] text-[#EDF2F7] border-[#162D4A] shadow-xs'
+                  : 'bg-white text-[#1E3A5F] border-[#D9E2EC] hover:bg-[#D9E2EC]'
+              }`}
+            >
+              <Palette className="w-4 h-4" />
+              <span className="whitespace-nowrap">พิมพ์สี</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPrintMode('bw')}
+              title="ขาว-ดำ (ประหยัดหมึก)"
+              className={`flex-1 min-w-[68px] px-2 py-1.5 rounded-xl border font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                printMode === 'bw'
+                  ? 'bg-[#1E3A5F] text-[#EDF2F7] border-[#162D4A] shadow-xs'
+                  : 'bg-white text-[#1E3A5F] border-[#D9E2EC] hover:bg-[#D9E2EC]'
+              }`}
+            >
+              <Contrast className="w-4 h-4" />
+              <span className="whitespace-nowrap">ขาว-ดำ</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setFontScale('normal')}
+              title="ขนาดตัวอักษรปกติ"
+              className={`flex-1 min-w-[68px] px-2 py-1.5 rounded-xl border font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                fontScale === 'normal'
+                  ? 'bg-[#1E3A5F] text-[#EDF2F7] border-[#162D4A] shadow-xs'
+                  : 'bg-white text-[#1E3A5F] border-[#D9E2EC] hover:bg-[#D9E2EC]'
+              }`}
+            >
+              <Type className="w-4 h-4" />
+              <span className="whitespace-nowrap">ตัวปกติ</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setFontScale('large')}
+              title="ขนาดตัวอักษรใหญ่พิเศษ"
+              className={`flex-1 min-w-[68px] px-2 py-1.5 rounded-xl border font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                fontScale === 'large'
+                  ? 'bg-[#1E3A5F] text-[#EDF2F7] border-[#162D4A] shadow-xs'
+                  : 'bg-white text-[#1E3A5F] border-[#D9E2EC] hover:bg-[#D9E2EC]'
+              }`}
+            >
+              <AArrowUp className="w-4 h-4" />
+              <span className="whitespace-nowrap">ตัวใหญ่</span>
+            </button>
+
             <button
               type="button"
               onClick={() => window.print()}
-              className="px-4 py-2 bg-slate-900 hover:bg-black text-white font-bold rounded-xl shadow flex items-center gap-1.5 cursor-pointer"
+              title="พิมพ์ A4 / บันทึก PDF"
+              className="flex-1 min-w-[78px] px-2 py-1.5 rounded-xl bg-[#1E3A5F] hover:bg-[#162D4A] text-[#EDF2F7] border border-[#162D4A] font-bold shadow-xs flex flex-col items-center justify-center gap-1 transition cursor-pointer"
             >
-              🖨️ พิมพ์ A4 / บันทึก PDF
+              <Printer className="w-4 h-4" />
+              <span className="whitespace-nowrap">พิมพ์ / PDF</span>
             </button>
+
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-2 border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-xl font-medium cursor-pointer"
+              title="ปิดหน้าต่าง"
+              className="flex-1 min-w-[64px] px-2 py-1.5 rounded-xl border border-[#D9E2EC] bg-white hover:bg-rose-50 hover:text-rose-700 text-[#1E3A5F] font-bold flex flex-col items-center justify-center gap-1 transition cursor-pointer"
             >
-              ปิดหน้าต่าง
+              <X className="w-4 h-4" />
+              <span className="whitespace-nowrap">ปิด</span>
             </button>
-          </div>
-        </div>
-
-        {/* Interactive Controls Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Audience Switcher */}
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
-              <button
-                type="button"
-                onClick={() => setAudience('juristic')}
-                className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
-                  audience === 'juristic'
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                🏢 ฉบับนิติบุคคล
-              </button>
-              <button
-                type="button"
-                onClick={() => setAudience('resident')}
-                className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
-                  audience === 'resident'
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                👥 ฉบับเจ้าของร่วม
-              </button>
-            </div>
-
-            {/* Period Switcher */}
-            <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
-              <button
-                type="button"
-                onClick={() => setReportType('monthly')}
-                className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
-                  reportType === 'monthly'
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                📄 รายเดือน
-              </button>
-              {reportType === 'monthly' && (
-                <select
-                  value={selectedPeriod}
-                  onChange={(e) => setSelectedPeriod(e.target.value)}
-                  className="bg-white text-slate-800 font-bold text-xs px-2.5 py-1 rounded-lg border border-slate-300 outline-none cursor-pointer hover:border-slate-400"
-                  title="เลือกรอบเดือนที่ต้องการพิมพ์รายงาน"
-                >
-                  {availablePeriods.map((p) => (
-                    <option key={p} value={p}>
-                      งวด {formatThaiPeriod(p)}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <button
-                type="button"
-                onClick={() => setReportType('annual')}
-                className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
-                  reportType === 'annual'
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                📅 รายปี ({currentThaiYear})
-              </button>
-            </div>
-          </div>
-
-          {/* Print Color Mode & Font Scale Controls */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
-              <button
-                type="button"
-                onClick={() => setPrintMode('color')}
-                className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                  printMode === 'color'
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                🎨 พิมพ์สี
-              </button>
-              <button
-                type="button"
-                onClick={() => setPrintMode('bw')}
-                className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                  printMode === 'bw'
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                ⬛ ขาว-ดำ (ประหยัดหมึก)
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
-              <button
-                type="button"
-                onClick={() => setFontScale('normal')}
-                className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                  fontScale === 'normal'
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                ก ปกติ
-              </button>
-              <button
-                type="button"
-                onClick={() => setFontScale('large')}
-                className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                  fontScale === 'large'
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                ก+ ใหญ่พิเศษ
-              </button>
-            </div>
           </div>
         </div>
       </div>

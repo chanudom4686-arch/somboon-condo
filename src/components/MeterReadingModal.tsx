@@ -364,17 +364,17 @@ export const MeterReadingModal: React.FC<MeterReadingModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-      <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[96vh]">
+    <div className="fixed inset-0 z-50 bg-[#1E3A5F]/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+      <div className="bg-[#EDF2F7] w-full max-w-md rounded-2xl shadow-2xl border border-[#D9E2EC] overflow-hidden flex flex-col max-h-[96vh]">
         {/* Top Header */}
-        <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
+        <div className="bg-[#1E3A5F] text-[#EDF2F7] px-4 py-3 flex items-center justify-between border-b border-[#162D4A]">
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-xl font-bold text-sky-400">ห้อง {formatRoomNo(room.room_no)}</span>
+              <span className="text-xl font-bold text-[#EDF2F7]">ห้อง {formatRoomNo(room.room_no)}</span>
             </div>
-            <div className="text-xs text-slate-400">
+            <div className="text-xs text-[#D9E2EC]">
               {existingLog ? '✏️ แก้ไขข้อมูลมิเตอร์รอบบิล: ' : 'จดมิเตอร์รอบบิล: '}
-              <b className="text-sky-300">{period}</b>
+              <b className="text-[#D9E2EC] font-mono">{period}</b>
             </div>
           </div>
           <button
@@ -383,7 +383,7 @@ export const MeterReadingModal: React.FC<MeterReadingModalProps> = ({
               stopCamera();
               onClose();
             }}
-            className="w-9 h-9 rounded-full bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center text-base"
+            className="w-9 h-9 rounded-full bg-[#162D4A] text-[#D9E2EC] hover:text-white flex items-center justify-center text-base cursor-pointer transition"
           >
             ✕
           </button>

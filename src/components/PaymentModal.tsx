@@ -687,19 +687,19 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   // VIEW: PAYMENT RECORDING FORM
   // ==========================================
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3 overflow-y-auto">
-      <div className="bg-white w-full max-w-md rounded-2xl shadow-xl overflow-hidden flex flex-col">
+    <div className="fixed inset-0 z-50 bg-[#1E3A5F]/60 backdrop-blur-xs flex items-center justify-center p-3 overflow-y-auto">
+      <div className="bg-white w-full max-w-md rounded-2xl shadow-xl border border-[#D9E2EC] overflow-hidden flex flex-col">
         {/* Header */}
-        <div className="bg-slate-900 text-white px-5 py-3.5 flex justify-between items-center">
+        <div className="bg-[#1E3A5F] text-[#EDF2F7] px-5 py-3.5 flex justify-between items-center border-b border-[#162D4A]">
           <div>
             <h2 className="font-bold text-sm sm:text-base">💰 บันทึกรับชำระเงิน & ออกใบเสร็จ</h2>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-[#D9E2EC]">
               ห้อง {formatRoomNo(room.room_no)} • รอบบิล {period}
             </p>
           </div>
           <button
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-1 rounded-full text-lg leading-none"
+            className="w-8 h-8 rounded-full bg-[#162D4A] text-[#D9E2EC] hover:text-white flex items-center justify-center leading-none cursor-pointer transition"
           >
             ✕
           </button>

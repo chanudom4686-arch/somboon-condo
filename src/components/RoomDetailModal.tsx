@@ -1048,30 +1048,30 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3 overflow-y-auto">
-      <div className="bg-white w-full max-w-lg rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[92vh]">
+    <div className="fixed inset-0 z-50 bg-[#1E3A5F]/60 backdrop-blur-xs flex items-center justify-center p-3 overflow-y-auto">
+      <div className="bg-white w-full max-w-lg rounded-2xl shadow-xl border border-[#D9E2EC] overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header (No Floor Reference) */}
-        <div className="bg-slate-900 text-white px-5 py-3 flex items-center justify-between">
+        <div className="bg-[#1E3A5F] text-[#EDF2F7] px-5 py-3.5 flex items-center justify-between border-b border-[#162D4A]">
           <div>
-            <h3 className="text-lg font-bold text-sky-400">ห้อง {formatRoomNo(room.room_no)}</h3>
-            <p className="text-xs text-slate-400">ประเภท: {room.room_type} • สถานะ: {room.status}</p>
+            <h3 className="text-lg font-bold text-[#EDF2F7]">ห้อง {formatRoomNo(room.room_no)}</h3>
+            <p className="text-xs text-[#D9E2EC]">ประเภท: {room.room_type} • สถานะ: {room.status}</p>
           </div>
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center"
+            className="w-8 h-8 rounded-full bg-[#162D4A] text-[#D9E2EC] hover:text-white flex items-center justify-center cursor-pointer transition"
           >
             ✕
           </button>
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex border-b bg-slate-50 text-xs font-medium">
+        <div className="flex border-b border-[#D9E2EC] bg-[#EDF2F7] text-xs font-medium">
           <button
             onClick={() => setActiveTab('info')}
-            className={`flex-1 py-2.5 border-b-2 text-center ${
+            className={`flex-1 py-2.5 border-b-2 text-center cursor-pointer transition ${
               activeTab === 'info'
-                ? 'border-blue-600 text-blue-600 font-bold bg-white'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
+                ? 'border-[#1E3A5F] text-[#1E3A5F] font-bold bg-white'
+                : 'border-transparent text-[#52657A] hover:text-[#1E3A5F]'
             }`}
           >
             📋 ข้อมูลห้อง & ผู้ติดต่อ
