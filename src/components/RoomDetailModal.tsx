@@ -1,7 +1,7 @@
 'use client';
 
 // Room Details & Wallet (Contribution Credit, Common Fee Prepaid & Bill Deposit) Modal
-// Version 2.33 - 2-Pocket Prepaid Wallets, 6/12-Month Presets, Transactions Insert & Advance/Annual Receipt (Print + LINE)
+// Version 2.34 - Add retroactive receipt button on wallet ledger credit_in rows with payment method toggle
 
 import React, { useState, useEffect, useRef } from 'react';
 import { Room, WalletLedgerItem, CondoConfig } from '@/types/condo';
@@ -20,7 +20,7 @@ interface RoomDetailModalProps {
 
 interface AdvanceReceiptState {
   receiptNo: string;
-  walletType: 'common_fee_prepaid' | 'prepaid';
+  walletType: 'common_fee_prepaid' | 'prepaid' | 'contribution';
   titleTh: string;
   titleEn: string;
   amount: number;
@@ -520,6 +520,53 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
     }
   };
 
+  const handleOpenReceiptFromLedger = (item: WalletLedgerItem) => {
+    setAdvanceLineSuccess(null);
+    setAdvanceLineError(null);
+    const createdDate = new Date(item.created_at);
+    const bkkDate = createdDate.toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }).replace(/-/g, '');
+    const bkkTime = createdDate
+      .toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false })
+      .replace(':', '');
+    const receiptNo = `${formatBillRoomNo(room.room_no)}-ADV-${bkkDate}-${bkkTime}`;
+
+    const metaByType: Record<
+      'common_fee_prepaid' | 'prepaid' | 'contribution',
+      { titleTh: string; titleEn: string }
+    > = {
+      common_fee_prepaid: {
+        titleTh: 'รับชำระค่าส่วนกลางล่วงหน้า (เฉพาะค่าส่วนกลาง)',
+        titleEn: 'Advance Common Area Fee Payment (Common Fee Only)',
+      },
+      prepaid: {
+        titleTh: 'รับเงินฝากล่วงหน้าเพื่อจ่ายบิล (ค่าน้ำ/บำบัด/ส่วนกลาง/อื่นๆ)',
+        titleEn: 'Prepaid Bill Deposit (Water / Wastewater / Common Fee / Other)',
+      },
+      contribution: {
+        titleTh: 'รับเงินสมทบทุนซ่อมบำรุงอาคารชุด',
+        titleEn: 'Building Maintenance Fund Contribution',
+      },
+    };
+    const wType: 'common_fee_prepaid' | 'prepaid' | 'contribution' =
+      item.wallet_type === 'common_fee_prepaid' || item.wallet_type === 'contribution'
+        ? item.wallet_type
+        : 'prepaid';
+    const meta = metaByType[wType];
+
+    setAdvanceReceipt({
+      receiptNo,
+      walletType: wType,
+      titleTh: meta.titleTh,
+      titleEn: meta.titleEn,
+      amount: Math.abs(Number(item.amount) || 0),
+      balanceAfter: Number(item.balance_after) || 0,
+      paymentMethod: 'โอนเงิน',
+      coverageText: item.ref_period || '',
+      note: item.description_th || '',
+      paidTimestamp: item.created_at,
+    });
+  };
+
   const handleForfeitContributionOnSale = async () => {
     const currentContrib = Number(room.contribution_credit) || 0;
     if (currentContrib <= 0) {
@@ -998,6 +1045,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                         <th className="py-1 px-2 text-left">กระเป๋า / รายการ</th>
                         <th className="py-1 px-2 text-right">จำนวน</th>
                         <th className="py-1 px-2 text-right">คงเหลือ</th>
+                        <th className="py-1 px-2 text-center">ใบเสร็จ</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y">
@@ -1014,6 +1062,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                             : item.wallet_type === 'common_fee_prepaid'
                             ? 'ส่วนกลางล่วงหน้า'
                             : 'ฝากจ่ายบิล';
+                        const canPrintReceipt = item.entry_type === 'credit_in' && Number(item.amount) > 0;
                         return (
                           <tr key={item.id} className="hover:bg-slate-50">
                             <td className="py-1 px-2 text-slate-500 whitespace-nowrap">
@@ -1037,6 +1086,20 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                             </td>
                             <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
                               {item.balance_after.toLocaleString()}
+                            </td>
+                            <td className="py-1 px-2 text-center whitespace-nowrap">
+                              {canPrintReceipt ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenReceiptFromLedger(item)}
+                                  className="px-2 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded font-bold text-[10px] transition"
+                                  title="เปิดใบเสร็จเพื่อพิมพ์หรือส่ง LINE"
+                                >
+                                  🧾 ใบเสร็จ
+                                </button>
+                              ) : (
+                                <span className="text-slate-300">-</span>
+                              )}
                             </td>
                           </tr>
                         );
@@ -1120,6 +1183,26 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
             </div>
 
             <div className="p-4 space-y-3.5 overflow-x-auto">
+              <div className="flex items-center justify-center gap-2 text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                <span className="text-slate-600 font-semibold">ช่องทางรับชำระบนใบเสร็จ:</span>
+                {(['โอนเงิน', 'เงินสด'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() =>
+                      setAdvanceReceipt((prev) => (prev ? { ...prev, paymentMethod: m } : prev))
+                    }
+                    className={`px-3 py-1 rounded-lg border font-bold text-[11px] transition ${
+                      advanceReceipt.paymentMethod === m
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    {m === 'โอนเงิน' ? '🏦 โอนเงิน' : '💵 เงินสด'}
+                  </button>
+                ))}
+              </div>
+
               <div
                 ref={advanceReceiptRef}
                 style={{ width: '540px' }}
@@ -1155,6 +1238,8 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                     <span className="font-bold">
                       {advanceReceipt.walletType === 'common_fee_prepaid'
                         ? 'ค่าส่วนกลางล่วงหน้า'
+                        : advanceReceipt.walletType === 'contribution'
+                        ? 'สมทบทุนซ่อมบำรุง'
                         : 'เงินฝากเพื่อจ่ายบิล'}
                     </span>
                   </div>
