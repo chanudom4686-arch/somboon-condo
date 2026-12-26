@@ -1,14 +1,15 @@
 'use client';
 
 // Payment Recording Modal & Automatic Receipt Launcher with LINE Receipt Image Push
-// Version 2.9 - Pass Separate TH/EN Payment Method, Date, and Status to Receipt Delivery Caption
+// Version 2.33 - Official Bill Room No, Owner Name on Receipt, 2-Pocket Wallet Commit & 0-Baht Deposit Settlement
 
 import React, { useState, useRef } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
 import { createClient } from '@/utils/supabase/client';
 import {
   formatRoomNo,
-  generateReceiptNo,
+  formatBillRoomNo,
+  generateBillReceiptNo,
   calculateBill,
   isPeriodPastDue,
   calculateSuggestedLateFee,
@@ -19,6 +20,7 @@ import {
   setLateFeeManualLockValue,
   isNormalRoomStatus,
 } from '@/utils/billing';
+import { commitBillWalletDeductions } from '@/utils/wallet';
 import { DEFAULT_LINE_TEMPLATES, renderTemplatePrimaryText } from '@/utils/lineTemplates';
 import { toPng } from 'html-to-image';
 
@@ -64,6 +66,18 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [lateFeeEditedByAdmin, setLateFeeEditedByAdmin] = useState<boolean>(false);
 
   const currentLateFee = Math.max(0, parseFloat(lateFeeStr) || 0);
+  const isDeductionLocked = Boolean(meterLog?.is_paid || meterLog?.wallet_deduction_committed);
+  const contribDeductParam =
+    meterLog && meterLog.contribution_deducted !== undefined && meterLog.contribution_deducted !== null
+      ? Number(meterLog.contribution_deducted)
+      : 0;
+  const billCalcOptions = isDeductionLocked
+    ? {
+        explicitCommonFeePrepaidDeducted: Number(meterLog?.common_fee_prepaid_deducted) || 0,
+        useLockedDeductions: true,
+      }
+    : undefined;
+  const lockedPrepaidParam = isDeductionLocked ? Number(meterLog?.prepaid_deducted) || 0 : undefined;
 
   const billCalc = calculateBill(
     room,
@@ -75,14 +89,19 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     Number(room.outstanding_balance) || 0,
     prevM,
     currentLateFee,
-    meterLog && meterLog.contribution_deducted !== undefined && meterLog.contribution_deducted !== null
-      ? Number(meterLog.contribution_deducted)
-      : 0
+    contribDeductParam,
+    lockedPrepaidParam,
+    billCalcOptions
   );
 
   const totalDue = billCalc.total_amount;
   const alreadyPaid = getLogPaidAmount(meterLog);
   const remainingDue = Math.max(0, Number((totalDue - alreadyPaid).toFixed(2)));
+  const hasAnyWalletDeduction =
+    billCalc.contribution_deducted > 0 ||
+    billCalc.common_fee_prepaid_deducted > 0 ||
+    billCalc.prepaid_deducted > 0;
+  const isZeroBahtDepositSettlement = remainingDue === 0 && hasAnyWalletDeduction;
 
   // Suggested Late Fee calculation
   const suggested = calculateSuggestedLateFee(
@@ -130,9 +149,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       Number(room.outstanding_balance) || 0,
       prevM,
       lf,
-      meterLog && meterLog.contribution_deducted !== undefined && meterLog.contribution_deducted !== null
-        ? Number(meterLog.contribution_deducted)
-        : 0
+      contribDeductParam,
+      lockedPrepaidParam,
+      billCalcOptions
     );
     setAmountStr(String(Math.max(0, Number((updatedBill.total_amount - alreadyPaid).toFixed(2)))));
   };
@@ -154,7 +173,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
     try {
       const nowIso = new Date().toISOString();
-      const invoiceNo = `${formatRoomNo(room.room_no)}-${period}`;
       const { count: existingTxCount } = await supabase
         .from('transactions')
         .select('id', { count: 'exact', head: true })
@@ -162,12 +180,13 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         .eq('room_no', room.room_no)
         .eq('billing_period', period);
       const receiptSeq = (existingTxCount || 0) + 1;
-      const receiptNo = generateReceiptNo(invoiceNo, receiptSeq);
+      const receiptNo = generateBillReceiptNo(room.room_no, period, receiptSeq);
 
       const newPaidAmount = Math.min(totalDue, Number((alreadyPaid + amount).toFixed(2)));
       const willBeFullyPaid = amount >= remainingDue;
+      const effectivePaidType = amount > 0 ? paymentMethod : 'หักจากเงินฝากล่วงหน้า';
 
-      // 1. Upsert meter_logs with cumulative paid_amount and full-paid flag
+      // 1. Upsert meter_logs with cumulative paid_amount, wallet deduction snapshots and full-paid flag
       const { error: logErr } = await supabase
         .from('meter_logs')
         .upsert(
@@ -184,12 +203,13 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             special_items: billCalc.special_items,
             special_items_note: billCalc.special_items_note || null,
             contribution_deducted: billCalc.contribution_deducted,
+            common_fee_prepaid_deducted: billCalc.common_fee_prepaid_deducted,
             prepaid_deducted: billCalc.prepaid_deducted,
             total_amount: billCalc.total_amount,
             paid_amount: newPaidAmount,
             is_paid: willBeFullyPaid,
             is_late_payment: isLatePayment,
-            paid_type: paymentMethod,
+            paid_type: effectivePaidType,
             paid_timestamp: nowIso,
             followup_status: 'none',
             note: meterLog?.note || null,
@@ -199,6 +219,16 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         );
 
       if (logErr) throw logErr;
+
+      // 1b. Commit wallet deductions atomically (idempotent — safe on partial payments)
+      await commitBillWalletDeductions(supabase, {
+        room,
+        period,
+        contributionDeducted: billCalc.contribution_deducted,
+        commonFeePrepaidDeducted: billCalc.common_fee_prepaid_deducted,
+        prepaidDeducted: billCalc.prepaid_deducted,
+        createdBy: 'admin',
+      });
 
       // If admin manually adjusted late fee during a partial payment, lock it so daily sync won't overwrite
       if (
@@ -218,9 +248,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         );
       }
 
-      // 2. If overpaid, add excess to prepaid_credit
+      // 2. If overpaid, add excess to prepaid_credit (bill deposit wallet)
       if (isOverpaid && overpaidAmount > 0) {
-        const newPrepaid = (Number(room.prepaid_credit) || 0) + overpaidAmount;
+        const { data: freshRoom } = await supabase
+          .from('rooms')
+          .select('prepaid_credit')
+          .eq('room_no', room.room_no)
+          .single();
+        const newPrepaid = Number(((Number(freshRoom?.prepaid_credit ?? room.prepaid_credit) || 0) + overpaidAmount).toFixed(2));
         await supabase
           .from('rooms')
           .update({
@@ -235,32 +270,35 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           entry_type: 'credit_in',
           amount: overpaidAmount,
           balance_after: newPrepaid,
-          description_th: `ชำระบิลรอบ ${period} เกินยอด (${overpaidAmount} บาท) โอนเข้าเงินฝากล่วงหน้า`,
-          description_en: `Overpayment on period ${period} credited to prepaid deposit`,
+          ref_period: period,
+          description_th: `ชำระบิลรอบ ${period} เกินยอด (${overpaidAmount} บาท) โอนเข้าเงินฝากเพื่อจ่ายบิล`,
+          description_en: `Overpayment on period ${period} credited to bill deposit`,
           created_by: 'admin',
         });
       }
 
-      // 3. Record accounting transaction
-      const { error: txErr } = await supabase.from('transactions').insert({
-        fund_type: 'operating',
-        type: 'income',
-        category: 'รับชำระบิลค่าน้ำและค่าส่วนกลาง',
-        amount: amount,
-        tx_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }),
-        billing_period: period,
-        room_no: room.room_no,
-        payment_method: paymentMethod,
-        note: `ห้อง ${formatRoomNo(room.room_no)} รอบบิล ${period} (ใบเสร็จ: ${receiptNo} • ${paymentMethod}${isLatePayment ? ' • ชำระล่าช้า' : ''}${!willBeFullyPaid ? ` • ชำระบางส่วน (คงเหลือ ${remainingAfterThisPayment.toLocaleString()} บ.)` : alreadyPaid > 0 ? ' • ชำระส่วนที่เหลือครบแล้ว' : ''}) ${note ? `[${note}]` : ''}`,
-      });
-      if (txErr) console.error('Transaction insert error:', txErr);
+      // 3. Record accounting transaction ONLY when cash/transfer amount > 0 (avoid 0-baht rows when settled via deposit)
+      if (amount > 0) {
+        const { error: txErr } = await supabase.from('transactions').insert({
+          fund_type: 'operating',
+          type: 'income',
+          category: 'รับชำระบิลค่าน้ำและค่าส่วนกลาง',
+          amount: amount,
+          tx_date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }),
+          billing_period: period,
+          room_no: room.room_no,
+          payment_method: paymentMethod,
+          note: `ห้อง ${formatBillRoomNo(room.room_no)} รอบบิล ${period} (ใบเสร็จ: ${receiptNo} • ${paymentMethod}${isLatePayment ? ' • ชำระล่าช้า' : ''}${!willBeFullyPaid ? ` • ชำระบางส่วน (คงเหลือ ${remainingAfterThisPayment.toLocaleString()} บ.)` : alreadyPaid > 0 ? ' • ชำระส่วนที่เหลือครบแล้ว' : ''}) ${note ? `[${note}]` : ''}`,
+        });
+        if (txErr) console.error('Transaction insert error:', txErr);
+      }
 
       // Show receipt view with option to push image to LINE
       setSuccessReceipt({
         receiptNo,
         paidAmount: amount,
         paidTimestamp: nowIso,
-        paymentMethod,
+        paymentMethod: effectivePaidType,
         previouslyPaid: alreadyPaid,
         totalPaidAfter: newPaidAmount,
         remainingAfter: remainingAfterThisPayment,
@@ -329,9 +367,18 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         : new Date();
       const paidDateTh = paidDateObj.toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' });
       const paidDateEn = paidDateObj.toLocaleDateString('en-GB', { timeZone: 'Asia/Bangkok' });
-      const isCash = paymentMethod === 'เงินสด';
-      const paymentMethodTh = isCash ? 'เงินสด' : 'โอนเงิน';
-      const paymentMethodEn = isCash ? 'Cash' : 'Bank Transfer';
+      const isDepositSettlement = successReceipt?.paymentMethod === 'หักจากเงินฝากล่วงหน้า';
+      const isCash = !isDepositSettlement && paymentMethod === 'เงินสด';
+      const paymentMethodTh = isDepositSettlement
+        ? 'หักจากเงินฝากล่วงหน้า'
+        : isCash
+        ? 'เงินสด'
+        : 'โอนเงิน';
+      const paymentMethodEn = isDepositSettlement
+        ? 'Prepaid Deposit Deduction'
+        : isCash
+        ? 'Cash'
+        : 'Bank Transfer';
       const remStr = successReceipt?.isPartial
         ? successReceipt.remainingAfter.toLocaleString('th-TH', { minimumFractionDigits: 2 })
         : '';
@@ -349,14 +396,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         DEFAULT_LINE_TEMPLATES.LINE_RECEIPT_CAPTION.defaultBubbles,
         {
           condo_name: config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์ (674)',
-          room_no: formatRoomNo(room.room_no),
+          room_no: formatBillRoomNo(room.room_no),
           period,
-          receipt_no: successReceipt?.receiptNo || `${formatRoomNo(room.room_no)}-${period}-R1`,
+          receipt_no: successReceipt?.receiptNo || generateBillReceiptNo(room.room_no, period, 1),
           paid_amount: amount.toLocaleString('th-TH', { minimumFractionDigits: 2 }),
           payment_date: paidDateTh,
           payment_date_th: paidDateTh,
           payment_date_en: paidDateEn,
-          payment_method: paymentMethod,
+          payment_method: successReceipt?.paymentMethod || paymentMethod,
           payment_method_th: paymentMethodTh,
           payment_method_en: paymentMethodEn,
           payment_status_th: paymentStatusTh,
@@ -439,11 +486,16 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     </div>
                     <div className="text-right">
                       <div className="font-extrabold text-black text-base border-2 border-black px-2.5 py-0.5 rounded bg-neutral-100 inline-block font-mono">
-                        ห้อง / Room {formatRoomNo(room.room_no)}
+                        ห้อง / Room {formatBillRoomNo(room.room_no)}
                       </div>
                       <div className="text-[11px] text-neutral-800 mt-1 font-mono">
                         เลขที่ / No: {successReceipt.receiptNo}
                       </div>
+                      {room.owner_name?.trim() && (
+                        <div className="text-[11px] font-bold text-black mt-0.5 truncate max-w-[230px] ml-auto">
+                          {room.owner_name.trim()}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -502,9 +554,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                           <td className="text-right font-mono">-{billCalc.contribution_deducted.toFixed(2)}</td>
                         </tr>
                       )}
+                      {billCalc.common_fee_prepaid_deducted > 0 && (
+                        <tr className="border-b border-neutral-300 font-semibold text-sky-900">
+                          <td className="py-1">★ หักค่าส่วนกลางล่วงหน้า / Common Fee Prepaid</td>
+                          <td className="text-right font-mono">-{billCalc.common_fee_prepaid_deducted.toFixed(2)}</td>
+                        </tr>
+                      )}
                       {billCalc.prepaid_deducted > 0 && (
                         <tr className="border-b border-neutral-300 font-semibold text-emerald-800">
-                          <td className="py-1">★ หักเงินฝากล่วงหน้า / Prepaid Deposit</td>
+                          <td className="py-1">★ หักเงินฝากจ่ายบิล / Bill Deposit</td>
                           <td className="text-right font-mono">-{billCalc.prepaid_deducted.toFixed(2)}</td>
                         </tr>
                       )}
@@ -755,7 +813,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             )}
             {isOverpaid && (
               <p className="text-emerald-700 mt-1 text-[11px] font-medium">
-                ★ ยอดชำระเกิน {overpaidAmount.toLocaleString()} บาท จะถูกนำไปสะสมเป็น <b>เงินฝากล่วงหน้า</b> สำหรับหักบิลเดือนถัดไปอัตโนมัติ
+                ★ ยอดชำระเกิน {overpaidAmount.toLocaleString()} บาท จะถูกนำไปสะสมเป็น <b>เงินฝากเพื่อจ่ายบิล</b> สำหรับหักบิลเดือนถัดไปอัตโนมัติ
               </p>
             )}
           </div>
@@ -812,7 +870,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             onClick={handleSubmit}
             className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-md disabled:opacity-50"
           >
-            {isSubmitting ? 'กำลังบันทึก...' : '🧾 บันทึกรับชำระ & ออกใบเสร็จ'}
+            {isSubmitting
+              ? 'กำลังบันทึก...'
+              : isZeroBahtDepositSettlement
+              ? '✅ ยืนยันตัดยอดจากเงินฝาก (0.00 บ.)'
+              : '🧾 บันทึกรับชำระ & ออกใบเสร็จ'}
           </button>
         </div>
       </div>

@@ -1,7 +1,7 @@
 'use client';
 
 // A5 / Portrait (4-per-A4) Invoice Image Card Renderer (Single Room & Multi-Room Consolidated) for LINE OA
-// Version 1.5 - Support {payment_status} & {bank_info} in Studio Invoice Caption
+// Version 2.33 - Official Bill Room No (674/1), Owner Name on Single Room Header & 2-Pocket Prepaid Lines
 
 import React from 'react';
 import { BillCalculationResult, CondoConfig, MeterLog, Room } from '@/types/condo';
@@ -134,6 +134,7 @@ export function buildInvoiceCaptionText(params: {
 
 export interface SingleRoomInvoiceA5CardProps {
   bill: BillCalculationResult;
+  ownerName?: string;
   log?: MeterLog | null;
   priorUnpaid?: PriorUnpaidSummary;
   config: Partial<CondoConfig>;
@@ -144,6 +145,7 @@ export interface SingleRoomInvoiceA5CardProps {
 
 export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = ({
   bill,
+  ownerName,
   log,
   priorUnpaid,
   config,
@@ -151,6 +153,9 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
   lineQrDataUrl,
   layout = 'portrait',
 }) => {
+  const displayOwnerName = (ownerName || '').trim();
+  const displayRoomNo = bill.bill_room_no || bill.formatted_room;
+  const displayInvoiceNo = bill.bill_invoice_no || bill.invoice_no;
   const condoName = config.CONDO_NAME || 'นิติบุคคลอาคารชุด สมบูรณ์คอนโดทาวน์';
   const displayBankName = formatBankNameBilingual(config.BANK_NAME || 'ธนาคารกสิกรไทย');
   const bankAccNo = config.BANK_ACCOUNT_NO || '146-8-19743-6';
@@ -200,9 +205,14 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
             </div>
             <div className="text-right shrink-0">
               <div className="font-extrabold text-black border-[1.5px] border-black rounded bg-neutral-100 inline-block leading-tight text-[17px] px-2.5 py-0.5">
-                ห้อง {bill.formatted_room}
+                ห้อง {displayRoomNo}
               </div>
-              <div className="text-neutral-700 mt-0.5 font-mono text-[10.5px]">{bill.invoice_no}</div>
+              <div className="text-neutral-700 mt-0.5 font-mono text-[10.5px]">{displayInvoiceNo}</div>
+              {displayOwnerName && (
+                <div className="text-neutral-900 mt-0.5 text-[11px] font-bold truncate max-w-[200px] ml-auto">
+                  {displayOwnerName}
+                </div>
+              )}
             </div>
           </div>
 
@@ -283,9 +293,17 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
                   </td>
                 </tr>
               )}
+              {bill.common_fee_prepaid_deducted > 0 && (
+                <tr className="border-b border-neutral-300 font-semibold">
+                  <td className="py-1 px-1">★ หักค่าส่วนกลางล่วงหน้า / Common Fee Prepaid</td>
+                  <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
+                    -{fmtAmt(bill.common_fee_prepaid_deducted)}
+                  </td>
+                </tr>
+              )}
               {bill.prepaid_deducted > 0 && (
                 <tr className="border-b border-neutral-300 font-semibold">
-                  <td className="py-1 px-1">★ หักเงินฝากล่วงหน้า / Prepaid</td>
+                  <td className="py-1 px-1">★ หักเงินฝากจ่ายบิล / Bill Deposit</td>
                   <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
                     -{fmtAmt(bill.prepaid_deducted)}
                   </td>
@@ -463,9 +481,14 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
           </div>
           <div className="text-right">
             <div className="font-extrabold text-black border-[1.5px] border-black rounded bg-neutral-100 inline-block leading-tight text-[18px] px-3 py-1">
-              ห้อง / Room {bill.formatted_room}
+              ห้อง / Room {displayRoomNo}
             </div>
-            <div className="text-neutral-700 mt-1 font-mono text-[11px]">เลขที่ / No: {bill.invoice_no}</div>
+            <div className="text-neutral-700 mt-1 font-mono text-[11px]">เลขที่ / No: {displayInvoiceNo}</div>
+            {displayOwnerName && (
+              <div className="text-neutral-900 mt-0.5 text-[11.5px] font-bold truncate max-w-[260px] ml-auto">
+                {displayOwnerName}
+              </div>
+            )}
           </div>
         </div>
 
@@ -538,9 +561,17 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
                 </td>
               </tr>
             )}
+            {bill.common_fee_prepaid_deducted > 0 && (
+              <tr className="border-b border-neutral-300 font-semibold">
+                <td className="py-1 px-2">★ หักค่าส่วนกลางล่วงหน้า / Common Fee Prepaid</td>
+                <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                  -{fmtAmt(bill.common_fee_prepaid_deducted)}
+                </td>
+              </tr>
+            )}
             {bill.prepaid_deducted > 0 && (
               <tr className="border-b border-neutral-300 font-semibold">
-                <td className="py-1 px-2">★ หักเงินฝากล่วงหน้า / Prepaid Deposit</td>
+                <td className="py-1 px-2">★ หักเงินฝากจ่ายบิล / Bill Deposit</td>
                 <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
                   -{fmtAmt(bill.prepaid_deducted)}
                 </td>
@@ -755,6 +786,7 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
         bill.outstanding_balance +
         priorTotal -
         bill.contribution_deducted -
+        bill.common_fee_prepaid_deducted -
         bill.prepaid_deducted -
         (isPartial ? paySummary.paidAmount : 0)
       ).toFixed(2)
@@ -774,7 +806,10 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
       );
     }
     if (bill.contribution_deducted > 0) subNotes.push(`หักเครดิต / Credit -${bill.contribution_deducted.toLocaleString()}`);
-    if (bill.prepaid_deducted > 0) subNotes.push(`หักล่วงหน้า / Prepaid -${bill.prepaid_deducted.toLocaleString()}`);
+    if (bill.common_fee_prepaid_deducted > 0) {
+      subNotes.push(`หักส่วนกลางล่วงหน้า / CF Prepaid -${bill.common_fee_prepaid_deducted.toLocaleString()}`);
+    }
+    if (bill.prepaid_deducted > 0) subNotes.push(`หักเงินฝาก / Deposit -${bill.prepaid_deducted.toLocaleString()}`);
     if (isPartial) subNotes.push(`จ่ายแล้ว / Paid -${paySummary.paidAmount.toLocaleString()}`);
 
     return {
@@ -843,7 +878,7 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
               <div key={r.room.room_no} className="border border-black rounded p-2.5 bg-white">
                 <div className="flex justify-between items-baseline gap-2">
                   <span className="text-[14px] font-extrabold text-black">
-                    ห้อง / Room {r.bill.formatted_room}
+                    ห้อง / Room {r.bill.bill_room_no || r.bill.formatted_room}
                   </span>
                   <span className="text-[14px] font-mono font-black text-black whitespace-nowrap">
                     {fmtAmt(r.roomEffectiveTotal)} บาท / THB
@@ -1008,7 +1043,7 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
               <React.Fragment key={r.room.room_no}>
                 <tr className="border-b border-neutral-300">
                   <td className="py-1.5 px-2 font-bold border-r border-neutral-300 whitespace-nowrap">
-                    {r.bill.formatted_room}
+                    {r.bill.bill_room_no || r.bill.formatted_room}
                   </td>
                   <td className="py-1.5 px-2 text-center font-mono border-r border-neutral-300 whitespace-nowrap text-[11px]">
                     {r.bill.prev_meter}➔{r.bill.curr_meter} ({r.bill.units_used} น./u)
@@ -1033,7 +1068,7 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
                 {r.subNotes.length > 0 && (
                   <tr className="border-b border-neutral-300 bg-neutral-50 text-[10.5px] text-neutral-800">
                     <td colSpan={6} className="py-0.5 px-3">
-                      ↳ ห้อง / Room {r.bill.formatted_room}: {r.subNotes.join(' | ')}
+                      ↳ ห้อง / Room {r.bill.bill_room_no || r.bill.formatted_room}: {r.subNotes.join(' | ')}
                     </td>
                   </tr>
                 )}

@@ -52,6 +52,7 @@ export const BatchDeductionModal: React.FC<BatchDeductionModalProps> = ({
         special_items: number;
         special_items_note: string | null;
         contribution_deducted: number;
+        common_fee_prepaid_deducted: number;
         prepaid_deducted: number;
         total_amount: number;
         is_paid: boolean;
@@ -109,6 +110,7 @@ export const BatchDeductionModal: React.FC<BatchDeductionModalProps> = ({
           special_items: bill.special_items,
           special_items_note: bill.special_items_note || null,
           contribution_deducted: targetDeduction,
+          common_fee_prepaid_deducted: bill.common_fee_prepaid_deducted,
           prepaid_deducted: bill.prepaid_deducted,
           total_amount: bill.total_amount,
           is_paid: log?.is_paid || false,

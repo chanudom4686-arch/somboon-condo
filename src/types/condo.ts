@@ -1,5 +1,5 @@
 // Types for Condo 674 Management System
-// Version 2.31 - Add LATE_FEE_STOP_DAY, BILL_CYCLE_START_DAY, LATE_FEE_CUTOFF_TIME to CondoConfig
+// Version 2.33 - Add 2-pocket prepaid wallets (common_fee_prepaid_credit), wallet commit flag, and official bill room no fields
 
 export type RoomType = 'ห้องเล็ก' | 'ห้องใหญ่' | 'ห้องคู่ (600)' | 'ห้องคู่ (1000)' | 'ห้องคู่ (800)' | 'small' | 'large';
 export type RoomStatus = 'ปกติ' | 'ติดต่อไม่ได้' | 'ธนาคารยึด' | 'รอขาย' | 'normal' | 'uncontactable' | 'bank_seized' | 'pending_sale';
@@ -19,6 +19,7 @@ export interface Room {
   tenant_phone: string;
   line_user_id: string;
   common_fee_paid_until: string;
+  common_fee_prepaid_credit?: number;
   prepaid_credit: number;
   contribution_credit: number;
   latest_meter: number;
@@ -42,7 +43,9 @@ export interface MeterLog {
   special_items: number;
   special_items_note?: string | null;
   contribution_deducted: number;
+  common_fee_prepaid_deducted?: number;
   prepaid_deducted: number;
+  wallet_deduction_committed?: boolean;
   total_amount: number;
   paid_amount?: number;
   is_paid: boolean;
@@ -77,7 +80,7 @@ export interface LineAutoReplyRule {
 export interface WalletLedgerItem {
   id: string;
   room_no: string;
-  wallet_type: 'contribution' | 'prepaid';
+  wallet_type: 'contribution' | 'common_fee_prepaid' | 'prepaid';
   entry_type: 'credit_in' | 'deduction' | 'refund' | 'transfer' | 'forfeit_on_sale';
   amount: number;
   balance_after: number;
@@ -126,7 +129,9 @@ export interface CondoConfig {
 
 export interface BillCalculationResult {
   room_no: string;
-  formatted_room: string; // e.g. "674/001" or "674/64-65"
+  formatted_room: string; // e.g. "674/001" or "674/64-65" (internal/admin/LINE)
+  bill_room_no: string; // e.g. "674/1" or "674/64-65" (official address on bills/receipts)
+  bill_invoice_no: string; // e.g. "674/1-2027-01"
   period: string;
   prev_meter: number;
   curr_meter: number;
@@ -142,6 +147,9 @@ export interface BillCalculationResult {
   contribution_before: number;
   contribution_deducted: number;
   contribution_after: number;
+  common_fee_prepaid_before: number;
+  common_fee_prepaid_deducted: number;
+  common_fee_prepaid_after: number;
   prepaid_before: number;
   prepaid_deducted: number;
   prepaid_after: number;

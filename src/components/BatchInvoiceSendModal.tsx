@@ -1,12 +1,12 @@
 'use client';
 
 // Batch Invoice Image Generator & LINE Push Modal (Portrait 4-per-A4 Default & Landscape A5)
-// Version 1.2 - Pass Live Payment Status Into Invoice Image Caption
+// Version 2.33 - Pass Owner Name to SingleRoomInvoiceA5Card & Official Bill Room No in Caption
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { toPng } from 'html-to-image';
 import { BillCalculationResult, CondoConfig, MeterLog, Room } from '@/types/condo';
-import { formatRoomNo, getLogPaymentSummary, PriorUnpaidSummary } from '@/utils/billing';
+import { formatRoomNo, formatBillRoomNo, getLogPaymentSummary, PriorUnpaidSummary } from '@/utils/billing';
 import { createClient } from '@/utils/supabase/client';
 import {
   buildInvoiceCaptionText,
@@ -349,7 +349,7 @@ export const BatchInvoiceSendModal: React.FC<BatchInvoiceSendModalProps> = ({
             : `⏳ รอชำระ / Unpaid (ครบกำหนดวันที่ / Due: ${Number(config.BILL_DUE_DAY) || 10})`;
 
           const captionText = buildInvoiceCaptionText({
-            roomLabels,
+            roomLabels: target.rooms.map((r) => formatBillRoomNo(r.room_no)),
             period,
             totalDue: target.totalDue,
             dueDate: target.dueDate,
@@ -430,6 +430,7 @@ export const BatchInvoiceSendModal: React.FC<BatchInvoiceSendModalProps> = ({
     return (
       <SingleRoomInvoiceA5Card
         bill={billMap[r.room_no]}
+        ownerName={r.owner_name?.trim() || ''}
         log={logMap[r.room_no]}
         priorUnpaid={priorUnpaidMap[r.room_no]}
         config={config}

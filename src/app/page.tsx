@@ -1,7 +1,7 @@
 'use client';
 
 // Main Application Page for Condo 674 Management System
-// Version 2.38 - Wire Studio-to-Keywords Navigation Shortcut
+// Version 2.39 - Support 2-pocket prepaid wallets, refund on cancel, and 0-baht deposit settlement
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
@@ -22,6 +22,7 @@ import {
   getLogPaidAmount,
   getLogPaymentSummary,
 } from '@/utils/billing';
+import { refundBillWalletDeductions } from '@/utils/wallet';
 import { DEFAULT_LINE_TEMPLATES, renderTemplatePrimaryText } from '@/utils/lineTemplates';
 import { generatePromptPayQRDataUrl } from '@/utils/promptpay';
 import { RoomDetailModal } from '@/components/RoomDetailModal';
@@ -590,6 +591,7 @@ export default function AdminCondoApp() {
         rooms: Room[];
         totalOutstanding: number;
         totalFundCredit: number;
+        totalCommonFeePrepaid: number;
         totalPrepaid: number;
       }
     > = {};
@@ -602,12 +604,14 @@ export default function AdminCondoApp() {
           rooms: [],
           totalOutstanding: 0,
           totalFundCredit: 0,
+          totalCommonFeePrepaid: 0,
           totalPrepaid: 0,
         };
       }
       groups[oName].rooms.push(r);
       groups[oName].totalOutstanding += Number(r.outstanding_balance) || 0;
       groups[oName].totalFundCredit += Number(r.contribution_credit) || 0;
+      groups[oName].totalCommonFeePrepaid += Number(r.common_fee_prepaid_credit) || 0;
       groups[oName].totalPrepaid += Number(r.prepaid_credit) || 0;
     });
 
@@ -730,6 +734,7 @@ export default function AdminCondoApp() {
     let totalWastewaterAmt = 0;
     let totalCommonFee = 0;
     let totalContribDeducted = 0;
+    let totalCommonFeePrepaidDeducted = 0;
     let totalPrepaidDeducted = 0;
     let totalBilled = 0;
 
@@ -739,6 +744,7 @@ export default function AdminCondoApp() {
       totalWastewaterAmt += b.wastewater_amount;
       totalCommonFee += b.common_fee;
       totalContribDeducted += b.contribution_deducted;
+      totalCommonFeePrepaidDeducted += b.common_fee_prepaid_deducted;
       totalPrepaidDeducted += b.prepaid_deducted;
       totalBilled += b.total_amount;
     });
@@ -749,6 +755,7 @@ export default function AdminCondoApp() {
       totalWastewaterAmt,
       totalCommonFee,
       totalContribDeducted,
+      totalCommonFeePrepaidDeducted,
       totalPrepaidDeducted,
       totalBilled,
     };
@@ -938,6 +945,7 @@ export default function AdminCondoApp() {
             special_items: billCalc.special_items,
             special_items_note: log?.special_items_note || null,
             contribution_deducted: billCalc.contribution_deducted,
+            common_fee_prepaid_deducted: billCalc.common_fee_prepaid_deducted,
             prepaid_deducted: billCalc.prepaid_deducted,
             total_amount: billCalc.total_amount,
             meter_photo_url: log?.meter_photo_url || null,
@@ -1278,6 +1286,7 @@ export default function AdminCondoApp() {
             special_items: bill.special_items,
             special_items_note: bill.special_items_note || null,
             contribution_deducted: bill.contribution_deducted,
+            common_fee_prepaid_deducted: bill.common_fee_prepaid_deducted,
             prepaid_deducted: bill.prepaid_deducted,
             total_amount: bill.total_amount,
             followup_status: status,
@@ -1337,6 +1346,12 @@ export default function AdminCondoApp() {
         .from('meter_logs')
         .update({ is_paid: false, paid_amount: 0, is_late_payment: false, paid_type: null, paid_timestamp: null })
         .eq('id', log.id);
+
+      await refundBillWalletDeductions(supabase, {
+        roomNo: room.room_no,
+        period,
+        createdBy: 'admin',
+      });
 
       const { error: delTxErr } = await supabase
         .from('transactions')
@@ -1785,7 +1800,7 @@ export default function AdminCondoApp() {
         b.wastewater_amount,
         b.common_fee,
         b.special_items,
-        b.contribution_deducted + b.prepaid_deducted,
+        b.contribution_deducted + b.common_fee_prepaid_deducted + b.prepaid_deducted,
         b.total_amount,
         statusText,
         l?.paid_type || '',
@@ -2744,7 +2759,10 @@ export default function AdminCondoApp() {
                           const waterUnits = ownerBills.reduce((s, b) => s + b.units_used, 0);
                           const wastewaterAmt = ownerBills.reduce((s, b) => s + b.wastewater_amount, 0);
                           const commonFeeAmt = ownerBills.reduce((s, b) => s + b.common_fee, 0);
-                          const deductAmt = ownerBills.reduce((s, b) => s + (b.contribution_deducted + b.prepaid_deducted), 0);
+                          const deductAmt = ownerBills.reduce(
+                            (s, b) => s + (b.contribution_deducted + b.common_fee_prepaid_deducted + b.prepaid_deducted),
+                            0
+                          );
                           const linkedRooms = g.rooms.filter((r) => !!r.line_user_id);
                           const pushedRooms = g.rooms.filter((r) => !!logMap[r.room_no]?.line_push_status);
                           const isFullyLinked = linkedRooms.length === g.rooms.length;
@@ -3175,16 +3193,32 @@ export default function AdminCondoApp() {
                                     )}
                                   </td>
                                   <td className="py-2 px-2 text-right font-mono">
-                                    {bill.contribution_deducted > 0 ? (
-                                      <div className="text-emerald-700 font-bold">
-                                        -{bill.contribution_deducted.toFixed(2)}
+                                    {bill.contribution_deducted > 0 ||
+                                    bill.common_fee_prepaid_deducted > 0 ||
+                                    bill.prepaid_deducted > 0 ? (
+                                      <div className="space-y-0.5">
+                                        {bill.contribution_deducted > 0 && (
+                                          <div className="text-emerald-700 font-bold" title="หักเครดิตสมทบทุน">
+                                            -{bill.contribution_deducted.toFixed(2)}
+                                          </div>
+                                        )}
+                                        {bill.common_fee_prepaid_deducted > 0 && (
+                                          <div className="text-indigo-700 font-bold text-[10.5px]" title="หักค่าส่วนกลางล่วงหน้า">
+                                            ส่วนกลาง -{bill.common_fee_prepaid_deducted.toFixed(2)}
+                                          </div>
+                                        )}
+                                        {bill.prepaid_deducted > 0 && (
+                                          <div className="text-sky-700 font-bold text-[10.5px]" title="หักเงินฝากจ่ายบิล">
+                                            ฝากบิล -{bill.prepaid_deducted.toFixed(2)}
+                                          </div>
+                                        )}
                                       </div>
                                     ) : (
                                       <span className="text-slate-300">-</span>
                                     )}
                                     {Number(room.contribution_credit) > 0 && (
                                       <div className="text-[10px] text-emerald-600 font-semibold" title="ยอดเงินสมทบสะสมทั้งหมด">
-                                        สะสม: {Number(room.contribution_credit).toLocaleString()} บ.
+                                        สมทบ: {Number(room.contribution_credit).toLocaleString()} บ.
                                       </div>
                                     )}
                                   </td>
@@ -3608,6 +3642,11 @@ export default function AdminCondoApp() {
                               >
                                 {isPartial
                                   ? `💰 รับชำระส่วนที่เหลือ (${paySummary.remainingAmount.toLocaleString()} บ.)`
+                                  : bill.total_amount === 0 &&
+                                    (bill.common_fee_prepaid_deducted > 0 ||
+                                      bill.prepaid_deducted > 0 ||
+                                      bill.contribution_deducted > 0)
+                                  ? '✅ ยืนยันตัดยอดจากเงินฝาก (0.00 บ.)'
                                   : '💵 บันทึกรับชำระ & ออกใบเสร็จ'}
                               </button>
                               <button
@@ -3879,7 +3918,8 @@ export default function AdminCondoApp() {
                           <th className="py-2.5 px-3 text-right">มิเตอร์ล่าสุด</th>
                           <th className="py-2.5 px-3 text-right">หนี้ค้างยกมา</th>
                           <th className="py-2.5 px-3 text-right">💰 เครดิตสมทบทุน</th>
-                          <th className="py-2.5 px-3 text-right">💵 เงินฝากล่วงหน้า</th>
+                          <th className="py-2.5 px-3 text-right">🏠 ส่วนกลางล่วงหน้า</th>
+                          <th className="py-2.5 px-3 text-right">💵 เงินฝากจ่ายบิล</th>
                           <th className="py-2.5 px-3 text-center">จัดการ</th>
                         </tr>
                       </thead>
@@ -3933,6 +3973,11 @@ export default function AdminCondoApp() {
                               <td className="py-2 px-3 text-right font-mono font-bold text-emerald-700">
                                 {(Number(room.contribution_credit) || 0) > 0
                                   ? `${(Number(room.contribution_credit) || 0).toLocaleString()} บ.`
+                                  : '-'}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono font-bold text-indigo-700">
+                                {(Number(room.common_fee_prepaid_credit) || 0) > 0
+                                  ? `${(Number(room.common_fee_prepaid_credit) || 0).toLocaleString()} บ.`
                                   : '-'}
                               </td>
                               <td className="py-2 px-3 text-right font-mono font-bold text-sky-700">
@@ -5979,9 +6024,15 @@ export default function AdminCondoApp() {
                             <span className="font-mono font-bold">-{previewBill.contribution_deducted.toFixed(2)} บ.</span>
                           </div>
                         )}
+                        {previewBill.common_fee_prepaid_deducted > 0 && (
+                          <div className="flex justify-between text-indigo-300">
+                            <span>★ หักค่าส่วนกลางล่วงหน้า:</span>
+                            <span className="font-mono font-bold">-{previewBill.common_fee_prepaid_deducted.toFixed(2)} บ.</span>
+                          </div>
+                        )}
                         {previewBill.prepaid_deducted > 0 && (
-                          <div className="flex justify-between text-emerald-400">
-                            <span>★ หักเงินฝากล่วงหน้า:</span>
+                          <div className="flex justify-between text-sky-300">
+                            <span>★ หักเงินฝากจ่ายบิล:</span>
                             <span className="font-mono font-bold">-{previewBill.prepaid_deducted.toFixed(2)} บ.</span>
                           </div>
                         )}
@@ -6130,6 +6181,7 @@ export default function AdminCondoApp() {
           room={detailRoom}
           allRooms={rooms}
           currentPeriod={period}
+          config={config}
           onClose={() => setDetailRoom(null)}
           onRoomUpdated={(updatedRoom) => {
             setRooms((prev) =>

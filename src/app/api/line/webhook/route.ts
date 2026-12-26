@@ -1298,8 +1298,13 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                   `• หักเครดิตสมทบทุนซ่อมตึก (Fund Credit): -${bill.contribution_deducted.toLocaleString()} บาท`
                 );
               }
+              if (bill.common_fee_prepaid_deducted > 0) {
+                extraLines.push(
+                  `• หักค่าส่วนกลางล่วงหน้า (Common Fee Prepaid): -${bill.common_fee_prepaid_deducted.toLocaleString()} บาท`
+                );
+              }
               if (bill.prepaid_deducted > 0) {
-                extraLines.push(`• หักเงินฝากล่วงหน้า (Prepaid): -${bill.prepaid_deducted.toLocaleString()} บาท`);
+                extraLines.push(`• หักเงินฝากจ่ายบิล (Bill Deposit): -${bill.prepaid_deducted.toLocaleString()} บาท`);
               }
               if (bill.outstanding_balance > 0) {
                 extraLines.push(`• ยอดค้างชำระยกมา (Arrears): +${bill.outstanding_balance.toLocaleString()} บาท`);

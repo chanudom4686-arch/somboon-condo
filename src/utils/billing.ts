@@ -1,5 +1,5 @@
 // Billing calculation and formatting utilities
-// Version 2.31 - Option B Late Fee Logic (11-28 / 17-day cap, 2026-12 18-day rule, 2% compound on balance+dailyFee-paid, Feb clamping & cutoffTime)
+// Version 2.33 - Add formatBillRoomNo/generateBillInvoiceNo/generateBillReceiptNo & 2-pocket prepaid wallet logic with locked deductions
 
 import { Room, MeterLog, CondoConfig, BillCalculationResult } from '../types/condo';
 
@@ -310,6 +310,15 @@ export function calculateBillWithAutoLateFee(
       ? Number(log.contribution_deducted)
       : 0;
 
+  const isDeductionLocked = Boolean(log?.is_paid || log?.wallet_deduction_committed);
+  const lockedCommonFeePrepaid = isDeductionLocked
+    ? Number(log?.common_fee_prepaid_deducted) || 0
+    : undefined;
+  const lockedPrepaid = isDeductionLocked ? Number(log?.prepaid_deducted) || 0 : undefined;
+  const billOptions = isDeductionLocked
+    ? { explicitCommonFeePrepaidDeducted: lockedCommonFeePrepaid, useLockedDeductions: true }
+    : undefined;
+
   const includeRoomOutstanding = options?.includeRoomOutstanding !== false;
   const outstanding =
     options?.outstandingBalanceOverride !== undefined
@@ -328,7 +337,9 @@ export function calculateBillWithAutoLateFee(
     outstanding,
     prevM,
     0,
-    contribDeduct
+    contribDeduct,
+    lockedPrepaid,
+    billOptions
   );
 
   const baseAmountExcludingOutstanding = Math.max(0, baseBill.total_amount - baseBill.outstanding_balance);
@@ -353,7 +364,9 @@ export function calculateBillWithAutoLateFee(
     outstanding,
     prevM,
     lateFeeInfo.lateFee,
-    contribDeduct
+    contribDeduct,
+    lockedPrepaid,
+    billOptions
   );
 
   return { bill, lateFeeInfo };
@@ -420,6 +433,31 @@ export function generateReceiptNo(invoiceNo: string, index = 1): string {
   return `${invoiceNo}-R${index}`;
 }
 
+// Official house number display for bills/receipts ONLY (strips leading zeros: "001" -> "674/1", "064-065" -> "674/64-65")
+export function formatBillRoomNo(roomNo: string): string {
+  const clean = (roomNo || '')
+    .replace(/^674\//, '')
+    .replace(/^645\//, '')
+    .replace('674/', '')
+    .replace('645/', '')
+    .trim();
+  if (!clean) return '674/-';
+  if (clean.includes('-')) {
+    const parts = clean.split('-').map((p) => p.trim().replace(/^0+(?=\d)/, ''));
+    return `674/${parts.join('-')}`;
+  }
+  const stripped = clean.replace(/^0+(?=\d)/, '');
+  return `674/${stripped}`;
+}
+
+export function generateBillInvoiceNo(roomNo: string, period: string): string {
+  return `${formatBillRoomNo(roomNo)}-${period}`;
+}
+
+export function generateBillReceiptNo(roomNo: string, period: string, index = 1): string {
+  return `${generateBillInvoiceNo(roomNo, period)}-R${index}`;
+}
+
 // Check if current date/time in Asia/Bangkok is past the due day & cutoff time of the billing period
 export function isPeriodPastDue(
   period: string,
@@ -455,6 +493,11 @@ export function getCommonFeeForRoom(room: Room, config: Partial<CondoConfig>): n
   return feeSmall; // 300 THB
 }
 
+export interface CalculateBillOptions {
+  explicitCommonFeePrepaidDeducted?: number;
+  useLockedDeductions?: boolean;
+}
+
 export function calculateBill(
   room: Room,
   currMeter: number,
@@ -466,7 +509,8 @@ export function calculateBill(
   explicitPrevMeter?: number,
   lateFee = 0,
   explicitContributionDeducted?: number,
-  explicitPrepaidDeducted?: number
+  explicitPrepaidDeducted?: number,
+  options?: CalculateBillOptions
 ): BillCalculationResult {
   const prevMeter =
     explicitPrevMeter !== undefined && !Number.isNaN(Number(explicitPrevMeter))
@@ -483,30 +527,69 @@ export function calculateBill(
   // Common fee (Supports single 300 / 500 and paired rooms 600 / 1000 / 800)
   const commonFee = getCommonFeeForRoom(room, config);
 
-  // 1. Contribution credit deduction (Only deducts from common fee!)
-  // If explicitly overridden by admin, use explicit amount. Otherwise default to 0 (pending condo agreement).
   const contributionBefore = Number(room.contribution_credit) || 0;
-  let contributionDeducted = 0;
-  if (explicitContributionDeducted !== undefined && !Number.isNaN(Number(explicitContributionDeducted))) {
-    contributionDeducted = Math.min(commonFee, Math.min(contributionBefore, Math.max(0, Number(explicitContributionDeducted))));
-  } else {
-    contributionDeducted = 0;
-  }
-  const contributionAfter = contributionBefore - contributionDeducted;
-  const netCommonFee = commonFee - contributionDeducted;
-
-  // 2. Subtotal before prepaid deposit
-  const subtotal = Math.max(0, waterAmount + wastewaterAmount + netCommonFee + specialItems + lateFee);
-
-  // 3. Prepaid deposit deduction
+  const commonFeePrepaidBefore = Number(room.common_fee_prepaid_credit) || 0;
   const prepaidBefore = Number(room.prepaid_credit) || 0;
-  const prepaidDeducted =
-    explicitPrepaidDeducted !== undefined && !Number.isNaN(Number(explicitPrepaidDeducted))
-      ? Math.min(subtotal, Math.min(prepaidBefore, Math.max(0, Number(explicitPrepaidDeducted))))
-      : Math.min(subtotal, Math.max(0, prepaidBefore));
-  const prepaidAfter = prepaidBefore - prepaidDeducted;
 
-  // 4. Total Amount Due
+  let contributionDeducted = 0;
+  let commonFeePrepaidDeducted = 0;
+  let prepaidDeducted = 0;
+  let contributionAfter = contributionBefore;
+  let commonFeePrepaidAfter = commonFeePrepaidBefore;
+  let prepaidAfter = prepaidBefore;
+  let subtotal = 0;
+
+  if (options?.useLockedDeductions) {
+    // Locked deductions on paid/committed bills: never re-clamp against current room balances
+    contributionDeducted = Math.max(0, Number(explicitContributionDeducted) || 0);
+    commonFeePrepaidDeducted = Math.max(0, Number(options.explicitCommonFeePrepaidDeducted) || 0);
+    prepaidDeducted = Math.max(0, Number(explicitPrepaidDeducted) || 0);
+
+    const netCommonFee = Math.max(0, commonFee - contributionDeducted - commonFeePrepaidDeducted);
+    subtotal = Math.max(0, waterAmount + wastewaterAmount + netCommonFee + specialItems + lateFee);
+
+    // Current room balances already reflect post-deduction state
+    contributionAfter = contributionBefore;
+    commonFeePrepaidAfter = commonFeePrepaidBefore;
+    prepaidAfter = prepaidBefore;
+  } else {
+    // 1. Contribution credit deduction (Only deducts from common fee! Defaults to 0 pending condo agreement)
+    if (explicitContributionDeducted !== undefined && !Number.isNaN(Number(explicitContributionDeducted))) {
+      contributionDeducted = Math.min(commonFee, Math.min(contributionBefore, Math.max(0, Number(explicitContributionDeducted))));
+    } else {
+      contributionDeducted = 0;
+    }
+    const netCommonAfterContrib = Math.max(0, commonFee - contributionDeducted);
+
+    // 2. Common fee prepaid wallet deduction (STRICTLY common fee only — never touches water/wastewater/extras/late fee)
+    if (
+      options?.explicitCommonFeePrepaidDeducted !== undefined &&
+      !Number.isNaN(Number(options.explicitCommonFeePrepaidDeducted))
+    ) {
+      commonFeePrepaidDeducted = Math.min(
+        netCommonAfterContrib,
+        Math.min(commonFeePrepaidBefore, Math.max(0, Number(options.explicitCommonFeePrepaidDeducted)))
+      );
+    } else {
+      commonFeePrepaidDeducted = Math.min(netCommonAfterContrib, Math.max(0, commonFeePrepaidBefore));
+    }
+    const netCommonFee = Math.max(0, netCommonAfterContrib - commonFeePrepaidDeducted);
+
+    // 3. Subtotal before bill deposit wallet
+    subtotal = Math.max(0, waterAmount + wastewaterAmount + netCommonFee + specialItems + lateFee);
+
+    // 4. General bill deposit wallet deduction (covers FULL remaining bill: water + wastewater + net common fee + extras + late fee)
+    prepaidDeducted =
+      explicitPrepaidDeducted !== undefined && !Number.isNaN(Number(explicitPrepaidDeducted))
+        ? Math.min(subtotal, Math.min(prepaidBefore, Math.max(0, Number(explicitPrepaidDeducted))))
+        : Math.min(subtotal, Math.max(0, prepaidBefore));
+
+    contributionAfter = contributionBefore - contributionDeducted;
+    commonFeePrepaidAfter = commonFeePrepaidBefore - commonFeePrepaidDeducted;
+    prepaidAfter = prepaidBefore - prepaidDeducted;
+  }
+
+  // 5. Total Amount Due
   const totalAmount = Math.max(0, subtotal - prepaidDeducted + outstandingBalance);
 
   // Due date (e.g. 5th of month)
@@ -530,6 +613,8 @@ export function calculateBill(
   return {
     room_no: room.room_no,
     formatted_room: formatRoomNo(room.room_no),
+    bill_room_no: formatBillRoomNo(room.room_no),
+    bill_invoice_no: generateBillInvoiceNo(room.room_no, period),
     period,
     prev_meter: prevMeter,
     curr_meter: currMeter,
@@ -545,6 +630,9 @@ export function calculateBill(
     contribution_before: contributionBefore,
     contribution_deducted: contributionDeducted,
     contribution_after: contributionAfter,
+    common_fee_prepaid_before: commonFeePrepaidBefore,
+    common_fee_prepaid_deducted: commonFeePrepaidDeducted,
+    common_fee_prepaid_after: commonFeePrepaidAfter,
     prepaid_before: prepaidBefore,
     prepaid_deducted: prepaidDeducted,
     prepaid_after: prepaidAfter,
@@ -749,7 +837,8 @@ export function formatConsolidatedBillText(
     totalCommonFee += bill.common_fee;
     totalLateFee += bill.late_fee;
     totalOutstanding += bill.outstanding_balance + priorUnpaidTotal;
-    totalDeductions += (bill.contribution_deducted + bill.prepaid_deducted);
+    totalDeductions +=
+      bill.contribution_deducted + bill.common_fee_prepaid_deducted + bill.prepaid_deducted;
     if (!commonDueDate && bill.due_date) {
       commonDueDate = bill.due_date;
     }
@@ -775,12 +864,17 @@ export function formatConsolidatedBillText(
     if (bill.contribution_deducted > 0) {
       extraLines.push(`• หักเครดิตสมทบทุน / Fund Credit: -${bill.contribution_deducted.toLocaleString()} บ.`);
     }
+    if (bill.common_fee_prepaid_deducted > 0) {
+      extraLines.push(
+        `• หักค่าส่วนกลางล่วงหน้า / Common Fee Prepaid: -${bill.common_fee_prepaid_deducted.toLocaleString()} บ.`
+      );
+    }
     if (bill.prepaid_deducted > 0) {
-      extraLines.push(`• หักเงินฝากล่วงหน้า / Prepaid Deposit: -${bill.prepaid_deducted.toLocaleString()} บ.`);
+      extraLines.push(`• หักเงินฝากจ่ายบิล / Bill Deposit: -${bill.prepaid_deducted.toLocaleString()} บ.`);
     }
 
     roomBlocks.push(
-      `🏠 ห้อง / Room: ${formatRoomNo(room.room_no)}\n` +
+      `🏠 ห้อง / Room: ${bill.bill_room_no || formatBillRoomNo(room.room_no)}\n` +
       `• ค่าน้ำประปา / Water: ${bill.water_amount.toLocaleString()} บ. (${bill.units_used} Units [${bill.prev_meter}➔${bill.curr_meter}])\n` +
       `• ค่าบำบัดน้ำเสีย / Wastewater: ${bill.wastewater_amount.toLocaleString()} บ.\n` +
       `• ค่าส่วนกลาง / Common Fee: ${bill.common_fee.toLocaleString()} บ.` +

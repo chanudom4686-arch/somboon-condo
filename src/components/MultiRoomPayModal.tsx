@@ -1,17 +1,18 @@
 'use client';
 
 // Batch Payment Recording Modal for Multi-Room Owners
-// Version 2.7 - Save paid_amount and billing_period on batch payments
+// Version 2.33 - Commit 2-pocket wallet deductions & skip 0-baht transaction rows
 
 import React, { useState, useMemo } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
 import { createClient } from '@/utils/supabase/client';
 import {
   formatRoomNo,
+  formatBillRoomNo,
   calculateBillWithAutoLateFee,
-  generateReceiptNo,
   getLogPaymentSummary,
 } from '@/utils/billing';
+import { commitBillWalletDeductions } from '@/utils/wallet';
 
 interface MultiRoomPayModalProps {
   rooms: Room[];
@@ -131,8 +132,9 @@ export const MultiRoomPayModal: React.FC<MultiRoomPayModalProps> = ({
       const nowIso = new Date().toISOString();
       const txDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' });
 
-      // 1. Mark each selected room as paid in meter_logs
+      // 1. Mark each selected room as paid in meter_logs & commit wallet deductions
       for (const rb of checkedBills) {
+        const roomPaidType = rb.remainingAmount > 0 ? paymentMethod : 'หักจากเงินฝากล่วงหน้า';
         await supabase.from('meter_logs').upsert(
           {
             period,
@@ -147,24 +149,39 @@ export const MultiRoomPayModal: React.FC<MultiRoomPayModalProps> = ({
             special_items: rb.bill.special_items,
             special_items_note: rb.bill.special_items_note || null,
             contribution_deducted: rb.bill.contribution_deducted,
+            common_fee_prepaid_deducted: rb.bill.common_fee_prepaid_deducted,
             prepaid_deducted: rb.bill.prepaid_deducted,
             total_amount: rb.bill.total_amount,
             paid_amount: rb.bill.total_amount,
             is_paid: true,
             is_late_payment: false,
-            paid_type: paymentMethod,
+            paid_type: roomPaidType,
             paid_timestamp: nowIso,
             followup_status: 'none',
             recorded_at: rb.log?.recorded_at || nowIso,
           },
           { onConflict: 'period,room_no' }
         );
+
+        await commitBillWalletDeductions(supabase, {
+          room: rb.room,
+          period,
+          contributionDeducted: rb.bill.contribution_deducted,
+          commonFeePrepaidDeducted: rb.bill.common_fee_prepaid_deducted,
+          prepaidDeducted: rb.bill.prepaid_deducted,
+          createdBy: 'admin',
+        });
       }
 
-      // 2. If overpaid, credit excess to prepaid deposit of first checked room
+      // 2. If overpaid, credit excess to prepaid deposit (bill deposit wallet) of first checked room
       if (isOverpaid && overpaidAmount > 0 && checkedBills.length > 0) {
         const firstRoom = checkedBills[0].room;
-        const newPrepaid = (Number(firstRoom.prepaid_credit) || 0) + overpaidAmount;
+        const { data: freshFirst } = await supabase
+          .from('rooms')
+          .select('prepaid_credit')
+          .eq('room_no', firstRoom.room_no)
+          .single();
+        const newPrepaid = Number(((Number(freshFirst?.prepaid_credit ?? firstRoom.prepaid_credit) || 0) + overpaidAmount).toFixed(2));
         await supabase
           .from('rooms')
           .update({
@@ -179,26 +196,29 @@ export const MultiRoomPayModal: React.FC<MultiRoomPayModalProps> = ({
           entry_type: 'credit_in',
           amount: overpaidAmount,
           balance_after: newPrepaid,
-          description_th: `ชำระบิลรวมหลายห้องรอบ ${period} เกิน (${overpaidAmount} บ.) โอนเข้าเงินฝากห้อง ${formatRoomNo(firstRoom.room_no)}`,
-          description_en: `Multi-room overpayment credited to room ${formatRoomNo(firstRoom.room_no)}`,
+          ref_period: period,
+          description_th: `ชำระบิลรวมหลายห้องรอบ ${period} เกิน (${overpaidAmount} บ.) โอนเข้าเงินฝากเพื่อจ่ายบิลห้อง ${formatBillRoomNo(firstRoom.room_no)}`,
+          description_en: `Multi-room overpayment credited to bill deposit for room ${formatBillRoomNo(firstRoom.room_no)}`,
           created_by: 'admin',
         });
       }
 
-      // 3. Record combined income transaction
-      const roomLabels = checkedBills.map((rb) => formatRoomNo(rb.room.room_no)).join(', ');
-      const { error: txErr } = await supabase.from('transactions').insert({
-        fund_type: 'operating',
-        type: 'income',
-        category: 'รับชำระบิลรวมหลายห้อง',
-        amount: paidAmount,
-        tx_date: txDate,
-        billing_period: period,
-        room_no: checkedBills[0]?.room.room_no || 'MULTI',
-        payment_method: paymentMethod,
-        note: `รับชำระรวม ${checkedBills.length} ห้อง (${roomLabels}) เจ้าของ: ${selectedOwnerName} รอบบิล ${period} • ${paymentMethod} ${note ? `[${note}]` : ''}`,
-      });
-      if (txErr) console.error('Batch transaction insert error:', txErr);
+      // 3. Record combined income transaction ONLY when paidAmount > 0
+      if (paidAmount > 0) {
+        const roomLabels = checkedBills.map((rb) => formatBillRoomNo(rb.room.room_no)).join(', ');
+        const { error: txErr } = await supabase.from('transactions').insert({
+          fund_type: 'operating',
+          type: 'income',
+          category: 'รับชำระบิลรวมหลายห้อง',
+          amount: paidAmount,
+          tx_date: txDate,
+          billing_period: period,
+          room_no: checkedBills[0]?.room.room_no || 'MULTI',
+          payment_method: paymentMethod,
+          note: `รับชำระรวม ${checkedBills.length} ห้อง (${roomLabels}) เจ้าของ: ${selectedOwnerName} รอบบิล ${period} • ${paymentMethod} ${note ? `[${note}]` : ''}`,
+        });
+        if (txErr) console.error('Batch transaction insert error:', txErr);
+      }
 
       onSuccess();
       onClose();

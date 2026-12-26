@@ -290,6 +290,7 @@ export const MeterReadingModal: React.FC<MeterReadingModalProps> = ({
             wastewater_amount: billCalc.wastewater_amount,
             common_fee_amount: billCalc.common_fee,
             contribution_deducted: billCalc.contribution_deducted,
+            common_fee_prepaid_deducted: billCalc.common_fee_prepaid_deducted,
             prepaid_deducted: billCalc.prepaid_deducted,
             total_amount: billCalc.total_amount,
             meter_photo_url: photoUrl,

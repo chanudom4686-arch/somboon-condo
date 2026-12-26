@@ -1,7 +1,7 @@
 'use client';
 
 // Per-Room Bill Customization Modal with Dynamic Multi-Item Add/Delete List
-// Version 1.6 - Pass paidAmount into suggested late fee & show dynamic cutoff time
+// Version 2.33 - Support 2-pocket prepaid wallets & respect locked deductions on paid/committed bills
 
 import React, { useState } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
@@ -156,6 +156,14 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
 
   const totalContributionAvailable = Number(room.contribution_credit) || 0;
   const contributionDeducted = Math.max(0, Number(contributionDeductedStr) || 0);
+  const isDeductionLocked = Boolean(meterLog?.is_paid || meterLog?.wallet_deduction_committed);
+  const lockedPrepaid = isDeductionLocked ? Number(meterLog?.prepaid_deducted) || 0 : undefined;
+  const billCalcOpts = isDeductionLocked
+    ? {
+        explicitCommonFeePrepaidDeducted: Number(meterLog?.common_fee_prepaid_deducted) || 0,
+        useLockedDeductions: true,
+      }
+    : undefined;
 
   const previewBill = calculateBill(
     room,
@@ -167,7 +175,9 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
     outstandingBalance,
     prevMeter,
     lateFee,
-    contributionDeducted
+    contributionDeducted,
+    lockedPrepaid,
+    billCalcOpts
   );
 
   const suggested = calculateSuggestedLateFee(
@@ -255,7 +265,9 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
         outstandingBalance,
         prevMeter,
         lateFee,
-        contributionDeducted
+        contributionDeducted,
+        lockedPrepaid,
+        billCalcOpts
       );
 
       const { error: logErr } = await supabase
@@ -274,6 +286,7 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
             special_items: finalSpecialTotal,
             special_items_note: finalSpecialNote || null,
             contribution_deducted: finalBill.contribution_deducted,
+            common_fee_prepaid_deducted: finalBill.common_fee_prepaid_deducted,
             prepaid_deducted: finalBill.prepaid_deducted,
             total_amount: finalBill.total_amount,
             meter_photo_url: meterLog?.meter_photo_url || null,
@@ -331,6 +344,7 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
           const oLate = oLog ? Number(oLog.late_fee) || 0 : 0;
           const oOut = Number(oroom.outstanding_balance) || 0;
 
+          const oLocked = Boolean(oLog?.is_paid || oLog?.wallet_deduction_committed);
           const oBill = calculateBill(
             oroom,
             ocurr,
@@ -343,7 +357,14 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
             oLate,
             oLog && oLog.contribution_deducted !== undefined && oLog.contribution_deducted !== null
               ? Number(oLog.contribution_deducted)
-              : 0
+              : 0,
+            oLocked ? Number(oLog?.prepaid_deducted) || 0 : undefined,
+            oLocked
+              ? {
+                  explicitCommonFeePrepaidDeducted: Number(oLog?.common_fee_prepaid_deducted) || 0,
+                  useLockedDeductions: true,
+                }
+              : undefined
           );
 
           await supabase.from('meter_logs').upsert(
@@ -360,6 +381,7 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
               special_items: finalSpecialTotal,
               special_items_note: finalSpecialNote || null,
               contribution_deducted: oBill.contribution_deducted,
+              common_fee_prepaid_deducted: oBill.common_fee_prepaid_deducted,
               prepaid_deducted: oBill.prepaid_deducted,
               total_amount: oBill.total_amount,
               note: oLog?.note || null,
@@ -885,9 +907,15 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
                 <span className="font-mono">-{previewBill.contribution_deducted.toFixed(2)} บ.</span>
               </div>
             )}
+            {previewBill.common_fee_prepaid_deducted > 0 && (
+              <div className="flex justify-between text-[11px] text-indigo-300">
+                <span>★ หักค่าส่วนกลางล่วงหน้า:</span>
+                <span className="font-mono">-{previewBill.common_fee_prepaid_deducted.toFixed(2)} บ.</span>
+              </div>
+            )}
             {previewBill.prepaid_deducted > 0 && (
-              <div className="flex justify-between text-[11px] text-emerald-400">
-                <span>★ หักเงินฝากล่วงหน้า:</span>
+              <div className="flex justify-between text-[11px] text-sky-300">
+                <span>★ หักเงินฝากจ่ายบิล:</span>
                 <span className="font-mono">-{previewBill.prepaid_deducted.toFixed(2)} บ.</span>
               </div>
             )}

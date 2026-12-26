@@ -346,8 +346,11 @@ export async function POST(req: NextRequest) {
         if (bill.contribution_deducted > 0) {
           extraLines.push(`• หักเครดิตสมทบทุน / Fund Credit: -${bill.contribution_deducted.toLocaleString()} บ. (THB)`);
         }
+        if (bill.common_fee_prepaid_deducted > 0) {
+          extraLines.push(`• หักค่าส่วนกลางล่วงหน้า / Common Fee Prepaid: -${bill.common_fee_prepaid_deducted.toLocaleString()} บ. (THB)`);
+        }
         if (bill.prepaid_deducted > 0) {
-          extraLines.push(`• หักเงินฝากล่วงหน้า / Prepaid Deposit: -${bill.prepaid_deducted.toLocaleString()} บ. (THB)`);
+          extraLines.push(`• หักเงินฝากจ่ายบิล / Bill Deposit: -${bill.prepaid_deducted.toLocaleString()} บ. (THB)`);
         }
         if (bill.outstanding_balance > 0) {
           extraLines.push(`• ยอดค้างชำระยกมา / Arrears: +${bill.outstanding_balance.toLocaleString()} บ. (THB)`);
@@ -555,6 +558,7 @@ export async function POST(req: NextRequest) {
                 special_items: bill.special_items,
                 special_items_note: bill.special_items_note || null,
                 contribution_deducted: bill.contribution_deducted,
+                common_fee_prepaid_deducted: bill.common_fee_prepaid_deducted,
                 prepaid_deducted: bill.prepaid_deducted,
                 total_amount: bill.total_amount,
                 line_push_status: `ส่งแล้ว (${nowTime} น.)`,

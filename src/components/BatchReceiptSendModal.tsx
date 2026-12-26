@@ -1,11 +1,17 @@
 'use client';
 
 // Batch Receipt Image Generator & LINE Push Modal
-// Version 2.8 - Pass Separate TH/EN Payment Method, Date, and Status to Receipt Delivery Caption
+// Version 2.33 - Fix Missing Locked Deductions Bug, Official Bill Room No, Owner Name & 2-Pocket Prepaid Lines
 
 import React, { useState, useRef } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
-import { formatRoomNo, calculateBill, generateReceiptNo, getPrintableCustomItems } from '@/utils/billing';
+import {
+  formatRoomNo,
+  formatBillRoomNo,
+  calculateBillWithAutoLateFee,
+  generateBillReceiptNo,
+  getPrintableCustomItems,
+} from '@/utils/billing';
 import { DEFAULT_LINE_TEMPLATES, renderTemplatePrimaryText } from '@/utils/lineTemplates';
 import { createClient } from '@/utils/supabase/client';
 import { toPng } from 'html-to-image';
@@ -116,26 +122,13 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
         }
 
         const log = logMap[targetRoom.room_no];
-        const prevM = log ? Number(log.prev_meter) : Number(targetRoom.latest_meter) || 0;
-        const currM = log ? Number(log.curr_meter) : prevM;
-        const bill = calculateBill(
-          targetRoom,
-          currM,
-          period,
-          config,
-          log ? Number(log.special_items) || 0 : 0,
-          log?.special_items_note || '',
-          Number(targetRoom.outstanding_balance) || 0,
-          prevM,
-          log ? Number(log.late_fee) || 0 : 0,
-          log && log.contribution_deducted !== undefined && log.contribution_deducted !== null
-            ? Number(log.contribution_deducted)
-            : 0
-        );
+        const bill = calculateBillWithAutoLateFee(targetRoom, log, period, config, null).bill;
 
-        const receiptNo = generateReceiptNo(bill.invoice_no, 1);
+        const receiptNo = generateBillReceiptNo(targetRoom.room_no, period, 1);
         const paidMethod =
-          log?.paid_type === 'cash' || log?.paid_type === 'เงินสด'
+          log?.paid_type === 'หักจากเงินฝากล่วงหน้า'
+            ? 'หักจากเงินฝากล่วงหน้า (Prepaid Deposit)'
+            : log?.paid_type === 'cash' || log?.paid_type === 'เงินสด'
             ? 'เงินสด (Cash)'
             : 'โอนเงินเข้าบัญชีธนาคาร (Bank Transfer)';
 
@@ -187,9 +180,18 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
           .eq('room_no', targetRoom.room_no);
 
         // 5. Call LINE Push API using Studio Receipt Caption Template
-        const isCash = log?.paid_type === 'cash' || log?.paid_type === 'เงินสด';
-        const paymentMethodTh = isCash ? 'เงินสด' : 'โอนเงิน';
-        const paymentMethodEn = isCash ? 'Cash' : 'Bank Transfer';
+        const isDepositSettlement = log?.paid_type === 'หักจากเงินฝากล่วงหน้า';
+        const isCash = !isDepositSettlement && (log?.paid_type === 'cash' || log?.paid_type === 'เงินสด');
+        const paymentMethodTh = isDepositSettlement
+          ? 'หักจากเงินฝากล่วงหน้า'
+          : isCash
+          ? 'เงินสด'
+          : 'โอนเงิน';
+        const paymentMethodEn = isDepositSettlement
+          ? 'Prepaid Deposit Deduction'
+          : isCash
+          ? 'Cash'
+          : 'Bank Transfer';
         const paidDateObj = log?.paid_timestamp ? new Date(log.paid_timestamp) : new Date();
         const paidDateTh = paidDateObj.toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' });
         const paidDateEn = paidDateObj.toLocaleDateString('en-GB', { timeZone: 'Asia/Bangkok' });
@@ -198,7 +200,7 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
           DEFAULT_LINE_TEMPLATES.LINE_RECEIPT_CAPTION.defaultBubbles,
           {
             condo_name: config.CONDO_NAME || 'สมบูรณ์คอนโดทาวน์ (674)',
-            room_no: formatRoomNo(targetRoom.room_no),
+            room_no: formatBillRoomNo(targetRoom.room_no),
             period,
             receipt_no: receiptNo,
             paid_amount: bill.total_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 }),
@@ -411,20 +413,7 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
                 ) : (
                   displayedRooms.map((room) => {
                     const log = logMap[room.room_no];
-                    const bill = calculateBill(
-                      room,
-                      log ? Number(log.curr_meter) : Number(room.latest_meter) || 0,
-                      period,
-                      config,
-                      log ? Number(log.special_items) || 0 : 0,
-                      log?.special_items_note || '',
-                      Number(room.outstanding_balance) || 0,
-                      log ? Number(log.prev_meter) : Number(room.latest_meter) || 0,
-                      log ? Number(log.late_fee) || 0 : 0,
-                      log && log.contribution_deducted !== undefined && log.contribution_deducted !== null
-                        ? Number(log.contribution_deducted)
-                        : 0
-                    );
+                    const bill = calculateBillWithAutoLateFee(room, log, period, config, null).bill;
                     const isSelected = selectedRoomNos.includes(room.room_no);
                     const hasLine = !!room.line_user_id;
                     const isSent = isRoomReceiptSent(room.room_no);
@@ -537,22 +526,12 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
         <div style={{ position: 'absolute', left: '-9999px', top: '-9999px', width: '560px' }}>
           {renderRoom && (() => {
             const rLog = logMap[renderRoom.room_no];
-            const rPrevM = rLog ? Number(rLog.prev_meter) : Number(renderRoom.latest_meter) || 0;
-            const rCurrM = rLog ? Number(rLog.curr_meter) : rPrevM;
-            const rBill = calculateBill(
-              renderRoom,
-              rCurrM,
-              period,
-              config,
-              rLog ? Number(rLog.special_items) || 0 : 0,
-              rLog?.special_items_note || '',
-              Number(renderRoom.outstanding_balance) || 0,
-              rPrevM,
-              rLog ? Number(rLog.late_fee) || 0 : 0
-            );
-            const rReceiptNo = generateReceiptNo(rBill.invoice_no, 1);
+            const rBill = calculateBillWithAutoLateFee(renderRoom, rLog, period, config, null).bill;
+            const rReceiptNo = generateBillReceiptNo(renderRoom.room_no, period, 1);
             const rPaidMethod =
-              rLog?.paid_type === 'cash' || rLog?.paid_type === 'เงินสด'
+              rLog?.paid_type === 'หักจากเงินฝากล่วงหน้า'
+                ? 'หักจากเงินฝากล่วงหน้า (Prepaid Deposit)'
+                : rLog?.paid_type === 'cash' || rLog?.paid_type === 'เงินสด'
                 ? 'เงินสด (Cash)'
                 : 'โอนเงินเข้าบัญชีธนาคาร (Bank Transfer)';
             const rCustomItems = getPrintableCustomItems(rBill.special_items_note, rBill.special_items);
@@ -576,11 +555,16 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
                   </div>
                   <div className="text-right">
                     <div className="font-extrabold text-black text-base border-2 border-black px-2.5 py-0.5 rounded bg-neutral-100 inline-block font-mono">
-                      ห้อง / Room {formatRoomNo(renderRoom.room_no)}
+                      ห้อง / Room {formatBillRoomNo(renderRoom.room_no)}
                     </div>
                     <div className="text-[11px] text-neutral-800 mt-1 font-mono">
                       เลขที่ / No: {rReceiptNo}
                     </div>
+                    {renderRoom.owner_name?.trim() && (
+                      <div className="text-[11px] font-bold text-black mt-0.5 truncate max-w-[230px] ml-auto">
+                        {renderRoom.owner_name.trim()}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -639,9 +623,15 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
                         <td className="text-right font-mono">-{rBill.contribution_deducted.toFixed(2)}</td>
                       </tr>
                     )}
+                    {rBill.common_fee_prepaid_deducted > 0 && (
+                      <tr className="border-b border-neutral-300 font-semibold text-sky-900">
+                        <td className="py-1">★ หักค่าส่วนกลางล่วงหน้า / Common Fee Prepaid</td>
+                        <td className="text-right font-mono">-{rBill.common_fee_prepaid_deducted.toFixed(2)}</td>
+                      </tr>
+                    )}
                     {rBill.prepaid_deducted > 0 && (
                       <tr className="border-b border-neutral-300 font-semibold text-emerald-800">
-                        <td className="py-1">★ หักเงินฝากล่วงหน้า / Prepaid Deposit</td>
+                        <td className="py-1">★ หักเงินฝากจ่ายบิล / Bill Deposit</td>
                         <td className="text-right font-mono">-{rBill.prepaid_deducted.toFixed(2)}</td>
                       </tr>
                     )}

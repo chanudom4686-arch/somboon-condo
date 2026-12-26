@@ -1,11 +1,11 @@
 'use client';
 
 // Printable 4-Bills-Per-A4 / 2-Bills-Per-A4 (A5) Component (Invoices & Receipts)
-// Version 1.15 - Larger & Bolder Bank Transfer Info (Bank Name, Account No., Account Name & Credit)
+// Version 2.33 - Official Bill Room No (674/1), Owner Name on Header & Separate 2-Pocket Prepaid Lines
 
 import React, { useState, useMemo } from 'react';
 import { BillCalculationResult, CondoConfig, Room, MeterLog } from '@/types/condo';
-import { generateReceiptNo, getLogPaymentSummary, PriorUnpaidSummary } from '@/utils/billing';
+import { generateBillReceiptNo, getLogPaymentSummary, PriorUnpaidSummary } from '@/utils/billing';
 
 export const DEFAULT_LINE_QR_NOTE =
   'ส่งหลักฐานการจ่าย (โอน/สด) ที่ LINE ด้านข้างทุกครั้ง (ไม่ส่งหลักฐาน = ถือว่ายังไม่ชำระ)\n' +
@@ -421,7 +421,11 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                   : Number((bill.total_amount + priorUnpaidTotal).toFixed(2));
                 const fmtAmt = (n: number) =>
                   n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-                const docNo = isReceipt ? generateReceiptNo(bill.invoice_no, 1) : bill.invoice_no;
+                const docNo = isReceipt
+                  ? generateBillReceiptNo(bill.room_no, bill.period, 1)
+                  : bill.bill_invoice_no || bill.invoice_no;
+                const displayBillRoom = bill.bill_room_no || bill.formatted_room;
+                const displayOwnerName = (roomMap[bill.room_no]?.owner_name || '').trim();
                 const customLineItems = getPrintableCustomItems(
                   bill.special_items_note,
                   bill.special_items
@@ -429,6 +433,8 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                 const paidMethodLabel =
                   log?.paid_type === 'cash' || log?.paid_type === 'เงินสด'
                     ? 'เงินสด (Cash)'
+                    : log?.paid_type === 'หักจากเงินฝากล่วงหน้า'
+                    ? 'หักจากเงินฝากล่วงหน้า (Prepaid Deposit)'
                     : 'โอนเงินเข้าบัญชีธนาคาร (Bank Transfer)';
                 const paidDateStr = log?.paid_timestamp
                   ? new Date(log.paid_timestamp).toLocaleDateString('th-TH', {
@@ -498,7 +504,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                               is2Up ? 'text-[17px] px-2.5 py-0.5' : 'text-[13px] px-1.5 py-0.5'
                             }`}
                           >
-                            {is2Up ? `ห้อง / Room ${bill.formatted_room}` : `ห้อง ${bill.formatted_room}`}
+                            {is2Up ? `ห้อง / Room ${displayBillRoom}` : `ห้อง ${displayBillRoom}`}
                           </div>
                           <div
                             className={`text-neutral-700 mt-0.5 font-mono ${
@@ -507,6 +513,15 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                           >
                             {is2Up ? `เลขที่ / No: ${docNo}` : docNo}
                           </div>
+                          {displayOwnerName && (
+                            <div
+                              className={`text-neutral-900 mt-0.5 font-bold truncate ml-auto ${
+                                is2Up ? 'text-[11.5px] max-w-[240px]' : 'text-[9px] max-w-[165px]'
+                              }`}
+                            >
+                              {displayOwnerName}
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -674,10 +689,24 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                               </td>
                             </tr>
                           )}
+                          {bill.common_fee_prepaid_deducted > 0 && (
+                            <tr className="border-b border-neutral-300 font-semibold">
+                              <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
+                                ★ หักค่าส่วนกลางล่วงหน้า / Common Fee Prepaid
+                              </td>
+                              <td
+                                className={`text-right font-mono whitespace-nowrap ${
+                                  is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'
+                                }`}
+                              >
+                                -{fmtAmt(bill.common_fee_prepaid_deducted)}
+                              </td>
+                            </tr>
+                          )}
                           {bill.prepaid_deducted > 0 && (
                             <tr className="border-b border-neutral-300 font-semibold">
                               <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
-                                ★ หักเงินฝากล่วงหน้า / Prepaid Deposit
+                                ★ หักเงินฝากจ่ายบิล / Bill Deposit
                               </td>
                               <td
                                 className={`text-right font-mono whitespace-nowrap ${
