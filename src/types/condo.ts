@@ -1,5 +1,5 @@
 // Types for Condo 674 Management System
-// Version 2.33 - Add 2-pocket prepaid wallets (common_fee_prepaid_credit), wallet commit flag, and official bill room no fields
+// Version 2.35 - Add 'adjustment' entry_type to WalletLedgerItem
 
 export type RoomType = 'ห้องเล็ก' | 'ห้องใหญ่' | 'ห้องคู่ (600)' | 'ห้องคู่ (1000)' | 'ห้องคู่ (800)' | 'small' | 'large';
 export type RoomStatus = 'ปกติ' | 'ติดต่อไม่ได้' | 'ธนาคารยึด' | 'รอขาย' | 'normal' | 'uncontactable' | 'bank_seized' | 'pending_sale';
@@ -81,7 +81,7 @@ export interface WalletLedgerItem {
   id: string;
   room_no: string;
   wallet_type: 'contribution' | 'common_fee_prepaid' | 'prepaid';
-  entry_type: 'credit_in' | 'deduction' | 'refund' | 'transfer' | 'forfeit_on_sale';
+  entry_type: 'credit_in' | 'deduction' | 'refund' | 'transfer' | 'forfeit_on_sale' | 'adjustment';
   amount: number;
   balance_after: number;
   ref_period?: string;

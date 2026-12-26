@@ -1,5 +1,5 @@
 // LINE OA Push Notification API for Single Room or Selected Batch of Rooms
-// Version 2.32 - Pass Separate TH/EN Receipt Caption Variables in receipt_image Fallback
+// Version 2.35 - Support skipMeterLogStatus for advance/annual invoices in invoice_image mode
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
@@ -233,7 +233,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: `ส่ง LINE ไม่สำเร็จ: ${errText}` }, { status: 500 });
       }
 
-      if (targetRoomNos.length > 0) {
+      if (targetRoomNos.length > 0 && !body.skipMeterLogStatus) {
         const nowBkkStr = new Date().toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' });
         await supabase
           .from('meter_logs')
