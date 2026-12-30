@@ -1,5 +1,5 @@
 // Types for Condo 674 Management System
-// Version 2.38 - Add 4-pocket wallet (owner_advance + deduct mode) and Debt Restructure Plan types
+// Version 2.40 - Add Building Debts / Liabilities tracker types
 
 export type RoomType = 'ห้องเล็ก' | 'ห้องใหญ่' | 'ห้องคู่ (600)' | 'ห้องคู่ (1000)' | 'ห้องคู่ (800)' | 'small' | 'large';
 export type RoomStatus = 'ปกติ' | 'ติดต่อไม่ได้' | 'ธนาคารยึด' | 'รอขาย' | 'normal' | 'uncontactable' | 'bank_seized' | 'pending_sale';
@@ -223,4 +223,47 @@ export interface Transaction {
   room_no?: string | null;
   is_paid?: boolean;
   created_at?: string;
+}
+
+export type BuildingDebtType =
+  | 'owner_advance'
+  | 'contractor'
+  | 'utility'
+  | 'loan'
+  | 'deposit'
+  | 'other';
+export type BuildingDebtCreditorType = 'room' | 'external';
+export type BuildingDebtStatus = 'open' | 'closed';
+export type BuildingDebtPaymentType = 'transfer' | 'cash' | 'bill_offset';
+
+export interface BuildingDebt {
+  id: string;
+  debt_type: BuildingDebtType | string;
+  title: string;
+  creditor_type: BuildingDebtCreditorType | string;
+  room_no?: string | null;
+  creditor_name: string;
+  original_amount: number;
+  paid_amount: number;
+  remaining_amount: number;
+  status: BuildingDebtStatus | string;
+  incurred_date: string;
+  fund_type: 'operating' | 'maintenance_fund' | string;
+  note?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface BuildingDebtPayment {
+  id: string;
+  debt_id: string;
+  payment_date: string;
+  ref_period?: string | null;
+  payment_type: BuildingDebtPaymentType | string;
+  amount: number;
+  balance_after: number;
+  transaction_id?: string | null;
+  note?: string | null;
+  created_by?: string | null;
+  created_at: string;
 }

@@ -50,7 +50,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
-import { Room, MeterLog, CondoConfig, LineAutoReplyRule, BillCalculationResult, DebtRestructurePlan } from '@/types/condo';
+import { Room, MeterLog, CondoConfig, LineAutoReplyRule, BillCalculationResult, DebtRestructurePlan, BuildingDebt } from '@/types/condo';
 import {
   formatRoomNo,
   calculateBill,
@@ -80,6 +80,7 @@ import {
 } from '@/components/PrintBills4PerA4';
 import { PaymentModal } from '@/components/PaymentModal';
 import { ExpenseModal } from '@/components/ExpenseModal';
+import { BuildingDebtModal, getBuildingDebtTypeMeta } from '@/components/BuildingDebtModal';
 import { MeterReadingModal } from '@/components/MeterReadingModal';
 import { BillEditModal } from '@/components/BillEditModal';
 import { MonthlyReportPrintModal } from '@/components/MonthlyReportPrintModal';
@@ -196,6 +197,10 @@ export default function AdminCondoApp() {
   const [printTargetRooms, setPrintTargetRooms] = useState<string[]>([]);
   const [showMonthlyReportModal, setShowMonthlyReportModal] = useState(false);
   const [showExpenseModal, setShowExpenseModal] = useState(false);
+  const [buildingDebts, setBuildingDebts] = useState<BuildingDebt[]>([]);
+  const [debtModalMode, setDebtModalMode] = useState<'create' | 'detail' | null>(null);
+  const [selectedBuildingDebt, setSelectedBuildingDebt] = useState<BuildingDebt | null>(null);
+  const [debtStatusFilter, setDebtStatusFilter] = useState<'open' | 'closed' | 'all'>('open');
   const [qrMap, setQrMap] = useState<Record<string, string>>({});
   const [isGeneratingQr, setIsGeneratingQr] = useState(false);
 
@@ -335,12 +340,20 @@ export default function AdminCondoApp() {
         setAllYearLogs(allLogsData as MeterLog[]);
       }
 
-      const { data: txData } = await supabase
-        .from('transactions')
-        .select('*')
-        .order('tx_date', { ascending: false })
-        .limit(5000);
+      const [{ data: txData }, { data: debtsData }] = await Promise.all([
+        supabase
+          .from('transactions')
+          .select('*')
+          .order('tx_date', { ascending: false })
+          .limit(5000),
+        supabase
+          .from('building_debts')
+          .select('*')
+          .order('incurred_date', { ascending: false })
+          .order('created_at', { ascending: false }),
+      ]);
       if (txData) setTransactions(txData);
+      if (debtsData) setBuildingDebts(debtsData as BuildingDebt[]);
 
       const { data: rulesData } = await supabase
         .from('line_auto_replies')
@@ -4185,10 +4198,34 @@ export default function AdminCondoApp() {
                 (t) => (t.type === 'expense' || t.type === 'รายจ่าย') && t.is_paid === false
               ).length;
 
+              // Building Debts / Liabilities (Option A: show registry total + owner_advance pocket total separately)
+              const openDebts = buildingDebts.filter(
+                (d) => d.status !== 'closed' && Number(d.remaining_amount) > 0
+              );
+              const closedDebtsCount = buildingDebts.length - openDebts.length;
+              const buildingDebtRemainingTotal = Number(
+                openDebts.reduce((s, d) => s + (Number(d.remaining_amount) || 0), 0).toFixed(2)
+              );
+              const ownerAdvancePocketTotal = Number(
+                rooms.reduce((s, r) => s + Math.max(0, Number(r.owner_advance_credit) || 0), 0).toFixed(2)
+              );
+              const ownerAdvanceRoomCount = rooms.filter(
+                (r) => (Number(r.owner_advance_credit) || 0) > 0
+              ).length;
+              const combinedBuildingObligation = Number(
+                (buildingDebtRemainingTotal + ownerAdvancePocketTotal).toFixed(2)
+              );
+              const displayedDebts = buildingDebts.filter((d) => {
+                const isOpen = d.status !== 'closed' && Number(d.remaining_amount) > 0;
+                if (debtStatusFilter === 'open') return isOpen;
+                if (debtStatusFilter === 'closed') return !isOpen;
+                return true;
+              });
+
               return (
               <div className="space-y-4">
-                {/* Income & Expense Summary Cards */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                {/* Income, Expense & Building Debt Summary Cards */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
                   {/* Income Card */}
                   <div className="bg-white p-4 rounded-2xl shadow-xs border border-[#D9E2EC]/90 flex flex-col justify-between gap-3">
                     <div>
@@ -4208,7 +4245,7 @@ export default function AdminCondoApp() {
                       className="w-full py-2.5 px-3 bg-[#1E3A5F] hover:bg-[#162D4A] text-[#EDF2F7] font-bold rounded-xl shadow-xs text-xs flex items-center justify-center gap-2 transition cursor-pointer"
                     >
                       <FileText className="w-4 h-4" />
-                      <span>พิมพ์รายงานติดประกาศรายเดือน & รายงานรายปี</span>
+                      <span>พิมพ์รายงานติดประกาศรายเดือน & รายปี</span>
                     </button>
                   </div>
 
@@ -4240,6 +4277,195 @@ export default function AdminCondoApp() {
                       <Plus className="w-4 h-4" />
                       <span>เพิ่มรายจ่าย</span>
                     </button>
+                  </div>
+
+                  {/* Building Debt Obligation Card (Option A — Separate from monthly expenses) */}
+                  <div className="bg-white p-4 rounded-2xl shadow-xs border border-amber-300 flex flex-col justify-between gap-3">
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-amber-900 font-bold">🏦 ยอดหนี้คงเหลือของอาคาร</span>
+                        <div className="flex items-center gap-1">
+                          <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-300 font-mono text-[10.5px] font-bold">
+                            ค้าง {openDebts.length}
+                          </span>
+                          {closedDebtsCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono text-[10.5px] font-bold">
+                              ปิด {closedDebtsCount}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-2xl font-bold text-amber-800 font-mono mt-1">
+                        {combinedBuildingObligation.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท
+                      </div>
+                      <div className="mt-1.5 space-y-0.5 text-[10.5px] text-[#52657A]">
+                        <div className="flex justify-between gap-2">
+                          <span>ทะเบียนหนี้สินอาคาร:</span>
+                          <span className="font-mono font-bold text-slate-800">
+                            {buildingDebtRemainingTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span>เงินสำรองจ่ายในกระเป๋าห้อง ({ownerAdvanceRoomCount} ห้อง):</span>
+                          <span className="font-mono font-bold text-amber-800">
+                            {ownerAdvancePocketTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedBuildingDebt(null);
+                        setDebtModalMode('create');
+                      }}
+                      className="w-full py-2.5 px-3 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl shadow-xs text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>เพิ่มรายการหนี้</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Building Debts & Liabilities Registry */}
+                <div className="bg-white rounded-2xl shadow-xs border border-[#D9E2EC] overflow-hidden">
+                  <div className="px-4 py-3 border-b border-[#D9E2EC] flex flex-wrap justify-between items-center gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <h4 className="font-bold text-[#1E3A5F] text-sm">📋 ทะเบียนหนี้สินของอาคาร</h4>
+                      <span className="text-[11px] font-mono font-semibold text-[#52657A] bg-[#EDF2F7] px-2 py-0.5 rounded-full">
+                        {displayedDebts.length} รายการ
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <div className="flex items-center gap-1 bg-[#EDF2F7] p-1 rounded-xl border border-[#D9E2EC] text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setDebtStatusFilter('open')}
+                          className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer ${
+                            debtStatusFilter === 'open'
+                              ? 'bg-[#1E3A5F] text-white shadow-xs'
+                              : 'bg-white text-[#334E68] hover:bg-[#F8FAFC]'
+                          }`}
+                        >
+                          ⏳ ค้างชำระ ({openDebts.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDebtStatusFilter('closed')}
+                          className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer ${
+                            debtStatusFilter === 'closed'
+                              ? 'bg-[#1E3A5F] text-white shadow-xs'
+                              : 'bg-white text-[#334E68] hover:bg-[#F8FAFC]'
+                          }`}
+                        >
+                          ✅ ปิดยอดแล้ว ({closedDebtsCount})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDebtStatusFilter('all')}
+                          className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer ${
+                            debtStatusFilter === 'all'
+                              ? 'bg-[#1E3A5F] text-white shadow-xs'
+                              : 'bg-white text-[#334E68] hover:bg-[#F8FAFC]'
+                          }`}
+                        >
+                          ทั้งหมด ({buildingDebts.length})
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-[#EDF2F7] text-[#52657A] border-b border-[#D9E2EC]">
+                        <tr>
+                          <th className="py-2.5 px-4 text-left font-bold">ประเภท / รายละเอียด</th>
+                          <th className="py-2.5 px-3 text-left font-bold">เจ้าหนี้</th>
+                          <th className="py-2.5 px-3 text-left font-bold whitespace-nowrap">วันที่เกิดหนี้</th>
+                          <th className="py-2.5 px-3 text-right font-bold whitespace-nowrap">ตั้งต้น / จ่ายแล้ว / คงเหลือ</th>
+                          <th className="py-2.5 px-3 text-center font-bold whitespace-nowrap">สถานะ</th>
+                          <th className="py-2.5 px-3 text-center font-bold whitespace-nowrap">จัดการ</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EDF2F7] text-[#1E293B]">
+                        {displayedDebts.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="py-8 text-center text-[#64748B]">
+                              ยังไม่มีรายการหนี้สินอาคารในหมวดนี้
+                            </td>
+                          </tr>
+                        ) : (
+                          displayedDebts.map((debt) => {
+                            const dMeta = getBuildingDebtTypeMeta(debt.debt_type);
+                            const orig = Math.max(0, Number(debt.original_amount) || 0);
+                            const paid = Math.max(0, Number(debt.paid_amount) || 0);
+                            const rem = Math.max(0, Number(debt.remaining_amount) || 0);
+                            const isClosed = debt.status === 'closed' || rem <= 0;
+                            const pct = orig > 0 ? Math.min(100, Math.round((paid / orig) * 100)) : 0;
+
+                            return (
+                              <tr key={debt.id} className="hover:bg-[#F8FAFC] transition">
+                                <td className="py-2.5 px-4">
+                                  <div className="flex items-center gap-1.5 mb-0.5">
+                                    <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${dMeta.badgeClass}`}>
+                                      {dMeta.shortLabel}
+                                    </span>
+                                  </div>
+                                  <div className="font-bold text-[#1E3A5F]">{debt.title}</div>
+                                </td>
+                                <td className="py-2.5 px-3 text-[#334E68] font-medium">
+                                  {debt.creditor_name}
+                                </td>
+                                <td className="py-2.5 px-3 font-mono text-[#52657A] whitespace-nowrap">
+                                  {debt.incurred_date}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono whitespace-nowrap">
+                                  <div className="text-[11px] text-[#52657A]">
+                                    {orig.toLocaleString('th-TH', { minimumFractionDigits: 2 })} /{' '}
+                                    <span className="text-emerald-700 font-semibold">
+                                      {paid.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                                    </span>{' '}
+                                    /{' '}
+                                    <span className="text-rose-700 font-extrabold">
+                                      {rem.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                                    </span>
+                                  </div>
+                                  <div className="w-32 ml-auto h-1.5 bg-slate-200 rounded-full overflow-hidden mt-1">
+                                    <div
+                                      className={`h-full ${isClosed ? 'bg-emerald-600' : 'bg-blue-600'}`}
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold border ${
+                                      isClosed
+                                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                        : 'bg-amber-100 text-amber-900 border-amber-300'
+                                    }`}
+                                  >
+                                    {isClosed ? '✅ ปิดยอดแล้ว' : '⏳ ค้างชำระ'}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedBuildingDebt(debt);
+                                      setDebtModalMode('detail');
+                                    }}
+                                    className="px-2.5 py-1 bg-[#1E3A5F] hover:bg-[#162D4A] text-white font-bold rounded-lg text-[11px] cursor-pointer transition"
+                                  >
+                                    จ่ายคืน / ดูประวัติ
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
 
@@ -6601,6 +6827,23 @@ export default function AdminCondoApp() {
           currentPeriod={period}
           onClose={() => setShowExpenseModal(false)}
           onSuccess={() => {
+            fetchData(period);
+          }}
+        />
+      )}
+
+      {/* MODAL: BUILDING DEBTS / LIABILITIES */}
+      {debtModalMode && (
+        <BuildingDebtModal
+          mode={debtModalMode}
+          debt={selectedBuildingDebt}
+          rooms={rooms}
+          currentPeriod={period}
+          onClose={() => {
+            setDebtModalMode(null);
+            setSelectedBuildingDebt(null);
+          }}
+          onChanged={() => {
             fetchData(period);
           }}
         />
