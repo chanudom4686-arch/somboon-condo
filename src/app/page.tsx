@@ -50,7 +50,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
-import { Room, MeterLog, CondoConfig, LineAutoReplyRule, BillCalculationResult } from '@/types/condo';
+import { Room, MeterLog, CondoConfig, LineAutoReplyRule, BillCalculationResult, DebtRestructurePlan } from '@/types/condo';
 import {
   formatRoomNo,
   calculateBill,
@@ -68,6 +68,7 @@ import {
   getLogPaymentSummary,
 } from '@/utils/billing';
 import { refundBillWalletDeductions } from '@/utils/wallet';
+import { hydrateRoomsWithDebtPlans, refundBillDebtDeduction } from '@/utils/debtPlan';
 import { DEFAULT_LINE_TEMPLATES, renderTemplatePrimaryText } from '@/utils/lineTemplates';
 import { generatePromptPayQRDataUrl } from '@/utils/promptpay';
 import { RoomDetailModal } from '@/components/RoomDetailModal';
@@ -297,15 +298,25 @@ export default function AdminCondoApp() {
         );
       }
 
-      const { data: roomsData } = await supabase
-        .from('rooms')
-        .select('*')
-        .neq('status', 'รวมห้องคู่')
-        .order('room_no', { ascending: true });
+      const [{ data: roomsData }, { data: activePlansData }] = await Promise.all([
+        supabase
+          .from('rooms')
+          .select('*')
+          .neq('status', 'รวมห้องคู่')
+          .order('room_no', { ascending: true }),
+        supabase
+          .from('debt_restructure_plans')
+          .select('*')
+          .eq('status', 'active'),
+      ]);
       if (roomsData) {
+        const filteredRooms = (roomsData as Room[]).filter(
+          (r) => !['065', '145', '165', '187'].includes(r.room_no)
+        );
         setRooms(
-          (roomsData as Room[]).filter(
-            (r) => !['065', '145', '165', '187'].includes(r.room_no)
+          hydrateRoomsWithDebtPlans(
+            filteredRooms,
+            (activePlansData || []) as DebtRestructurePlan[]
           )
         );
       }
@@ -996,7 +1007,12 @@ export default function AdminCondoApp() {
             special_items_note: log?.special_items_note || null,
             contribution_deducted: billCalc.contribution_deducted,
             common_fee_prepaid_deducted: billCalc.common_fee_prepaid_deducted,
+            owner_advance_deducted: billCalc.owner_advance_deducted,
             prepaid_deducted: billCalc.prepaid_deducted,
+            debt_plan_id: billCalc.debt_plan_id || null,
+            debt_installment_due: billCalc.debt_installment_due,
+            debt_balance_before: billCalc.debt_plan_id ? billCalc.debt_balance_before : null,
+            debt_balance_after: billCalc.debt_plan_id ? billCalc.debt_balance_after : null,
             total_amount: billCalc.total_amount,
             meter_photo_url: log?.meter_photo_url || null,
             note: noteVal.trim() || null,
@@ -1398,6 +1414,12 @@ export default function AdminCondoApp() {
         .eq('id', log.id);
 
       await refundBillWalletDeductions(supabase, {
+        roomNo: room.room_no,
+        period,
+        createdBy: 'admin',
+      });
+
+      await refundBillDebtDeduction(supabase, {
         roomNo: room.room_no,
         period,
         createdBy: 'admin',
@@ -1989,7 +2011,7 @@ export default function AdminCondoApp() {
                 { id: 'payments', Icon: Wallet, label: 'รับชำระ', count: `${paidRoomsCount}/${rooms.length}` },
                 { id: 'line', Icon: MessageCircle, label: 'LINE OA', count: `${lineRegisteredCount}/${rooms.length}` },
                 { id: 'accounting', Icon: BarChart3, label: 'บัญชี & รายงาน' },
-                { id: 'rooms', Icon: Building2, label: 'เงินสมทบ' },
+                { id: 'rooms', Icon: Building2, label: 'เงินระดมทุน' },
                 { id: 'settings', Icon: Settings, label: 'ตั้งค่าระบบ' },
               ].map((tab) => {
                 const isActive = activeTab === tab.id;
@@ -3091,7 +3113,7 @@ export default function AdminCondoApp() {
                         </span>
                       </div>
                       <div className="bg-white p-3 rounded-xl border border-slate-200">
-                        <span className="text-slate-500 block">หักเครดิตสมทบทุนซ่อมตึก</span>
+                        <span className="text-slate-500 block">หักเครดิตเงินระดมทุน</span>
                         <span className="text-base font-bold text-emerald-700 font-mono">
                           -{billingSummary.totalContribDeducted.toLocaleString()} บ.
                         </span>
@@ -3133,7 +3155,7 @@ export default function AdminCondoApp() {
                               <th className="py-2.5 px-2 text-right">ค่าบำบัด (5 บ.)</th>
                               <th className="py-2.5 px-2 text-right">ส่วนกลาง</th>
                               <th className="py-2.5 px-2 text-right">รายการเพิ่ม/ส่วนลด</th>
-                              <th className="py-2.5 px-2 text-right">ลดหย่อน (เงินสมทบ)</th>
+                              <th className="py-2.5 px-2 text-right">ลดหย่อน (เงินระดมทุน)</th>
                               <th className="py-2.5 px-2 text-right font-bold">ยอดสุทธิ</th>
                               <th className="py-2.5 px-2 text-center">สถานะ LINE</th>
                               <th className="py-2.5 px-2 text-center">จัดการบิล / พิมพ์บิล / ส่ง LINE</th>
@@ -3183,6 +3205,12 @@ export default function AdminCondoApp() {
                                         <span>📝</span>
                                         <span>มีหมายเหตุ</span>
                                       </button>
+                                    )}
+                                    {room.active_debt_plan && (
+                                      <div className="mt-0.5 inline-flex items-center gap-0.5 text-[9.5px] bg-amber-100 text-amber-900 border border-amber-300 px-1.5 py-0.2 rounded font-bold ml-1">
+                                        <span>📑</span>
+                                        <span>ผ่อนชำระ</span>
+                                      </div>
                                     )}
                                     {isMultiOwner && (
                                       <button
@@ -3241,16 +3269,22 @@ export default function AdminCondoApp() {
                                   <td className="py-2 px-2 text-right font-mono">
                                     {bill.contribution_deducted > 0 ||
                                     bill.common_fee_prepaid_deducted > 0 ||
+                                    bill.owner_advance_deducted > 0 ||
                                     bill.prepaid_deducted > 0 ? (
                                       <div className="space-y-0.5">
                                         {bill.contribution_deducted > 0 && (
-                                          <div className="text-emerald-700 font-bold" title="หักเครดิตสมทบทุน">
+                                          <div className="text-emerald-700 font-bold" title="หักเงินระดมทุน">
                                             -{bill.contribution_deducted.toFixed(2)}
                                           </div>
                                         )}
                                         {bill.common_fee_prepaid_deducted > 0 && (
                                           <div className="text-indigo-700 font-bold text-[10.5px]" title="หักค่าส่วนกลางล่วงหน้า">
                                             ส่วนกลาง -{bill.common_fee_prepaid_deducted.toFixed(2)}
+                                          </div>
+                                        )}
+                                        {bill.owner_advance_deducted > 0 && (
+                                          <div className="text-amber-700 font-bold text-[10.5px]" title="หักเงินสำรองจ่าย">
+                                            สำรอง -{bill.owner_advance_deducted.toFixed(2)}
                                           </div>
                                         )}
                                         {bill.prepaid_deducted > 0 && (
@@ -3262,9 +3296,14 @@ export default function AdminCondoApp() {
                                     ) : (
                                       <span className="text-slate-300">-</span>
                                     )}
+                                    {Number(room.owner_advance_credit) > 0 && (
+                                      <div className="text-[10px] text-amber-700 font-semibold" title="ยอดเงินสำรองจ่ายคงเหลือ">
+                                        สำรอง: {Number(room.owner_advance_credit).toLocaleString()} บ.
+                                      </div>
+                                    )}
                                     {Number(room.contribution_credit) > 0 && (
-                                      <div className="text-[10px] text-emerald-600 font-semibold" title="ยอดเงินสมทบสะสมทั้งหมด">
-                                        สมทบ: {Number(room.contribution_credit).toLocaleString()} บ.
+                                      <div className="text-[10px] text-emerald-600 font-semibold" title="ยอดเงินระดมทุนสะสมทั้งหมด">
+                                        ระดมทุน: {Number(room.contribution_credit).toLocaleString()} บ.
                                       </div>
                                     )}
                                   </td>
@@ -3331,7 +3370,13 @@ export default function AdminCondoApp() {
                                   </td>
                                   <td className="py-2 px-2 text-center">
                                     <div className="flex items-center justify-center gap-1">
-                                      {isMultiOwner && (
+                                      {room.active_debt_plan && (
+                                      <div className="mt-0.5 inline-flex items-center gap-0.5 text-[9.5px] bg-amber-100 text-amber-900 border border-amber-300 px-1.5 py-0.2 rounded font-bold ml-1">
+                                        <span>📑</span>
+                                        <span>ผ่อนชำระ</span>
+                                      </div>
+                                    )}
+                                    {isMultiOwner && (
                                         <button
                                           type="button"
                                           onClick={() => {
@@ -3855,7 +3900,7 @@ export default function AdminCondoApp() {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="bg-white p-4 rounded-2xl shadow-xs border border-[#D9E2EC]/90 flex items-center justify-between">
                     <div>
-                      <div className="text-xs text-[#52657A] font-medium">เครดิตสมทบทุนคงเหลือรวม</div>
+                      <div className="text-xs text-[#52657A] font-medium">เครดิตเงินระดมทุนคงเหลือรวม</div>
                       <div className="text-lg font-bold text-[#1E3A5F] font-mono mt-0.5">
                         {totalContributionFund.toLocaleString()} บาท
                       </div>
@@ -3934,7 +3979,7 @@ export default function AdminCondoApp() {
                             <th className="py-2.5 px-3 text-center">จำนวนห้อง</th>
                             <th className="py-2.5 px-3 text-left">ห้องที่ถือครอง</th>
                             <th className="py-2.5 px-3 text-right">ยอดหนี้ค้างสะสมรวม</th>
-                            <th className="py-2.5 px-3 text-right">💰 เครดิตสมทบรวม</th>
+                            <th className="py-2.5 px-3 text-right">💰 เงินระดมทุนรวม</th>
                             <th className="py-2.5 px-3 text-right">💵 เงินฝากล่วงหน้ารวม</th>
                             <th className="py-2.5 px-3 text-center">จัดการด่วน</th>
                           </tr>
@@ -4036,7 +4081,7 @@ export default function AdminCondoApp() {
                           <th className="py-2.5 px-3 text-left">เจ้าของ / ผู้เช่า</th>
                           <th className="py-2.5 px-3 text-right">มิเตอร์ล่าสุด</th>
                           <th className="py-2.5 px-3 text-right">หนี้ค้างยกมา</th>
-                          <th className="py-2.5 px-3 text-right">💰 เครดิตสมทบทุน</th>
+                          <th className="py-2.5 px-3 text-right">💰 เงินระดมทุน</th>
                           <th className="py-2.5 px-3 text-right">🏠 ส่วนกลางล่วงหน้า</th>
                           <th className="py-2.5 px-3 text-right">💵 เงินฝากจ่ายบิล</th>
                           <th className="py-2.5 px-3 text-center">จัดการ</th>
@@ -6340,7 +6385,7 @@ export default function AdminCondoApp() {
                         )}
                         {previewBill.contribution_deducted > 0 && (
                           <div className="flex justify-between text-emerald-400">
-                            <span>★ หักเครดิตสมทบทุนซ่อมตึก:</span>
+                            <span>★ หักเงินระดมทุน:</span>
                             <span className="font-mono font-bold">-{previewBill.contribution_deducted.toFixed(2)} บ.</span>
                           </div>
                         )}
@@ -6350,10 +6395,22 @@ export default function AdminCondoApp() {
                             <span className="font-mono font-bold">-{previewBill.common_fee_prepaid_deducted.toFixed(2)} บ.</span>
                           </div>
                         )}
+                        {previewBill.owner_advance_deducted > 0 && (
+                          <div className="flex justify-between text-amber-300">
+                            <span>★ หักเงินสำรองจ่าย:</span>
+                            <span className="font-mono font-bold">-{previewBill.owner_advance_deducted.toFixed(2)} บ.</span>
+                          </div>
+                        )}
                         {previewBill.prepaid_deducted > 0 && (
                           <div className="flex justify-between text-sky-300">
                             <span>★ หักเงินฝากจ่ายบิล:</span>
                             <span className="font-mono font-bold">-{previewBill.prepaid_deducted.toFixed(2)} บ.</span>
+                          </div>
+                        )}
+                        {previewBill.debt_installment_due > 0 && (
+                          <div className="flex justify-between text-amber-300">
+                            <span>• ชำระหักยอดค้าง / Debt Deduction:</span>
+                            <span className="font-mono font-bold">+{previewBill.debt_installment_due.toFixed(2)} บ.</span>
                           </div>
                         )}
                         <div className="flex justify-between items-center pt-2 border-t border-slate-700 text-sm font-bold">

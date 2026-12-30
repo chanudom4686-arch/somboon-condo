@@ -1,7 +1,7 @@
 'use client';
 
 // A5 / Portrait (4-per-A4) Invoice Image Card Renderer (Single Room & Multi-Room Consolidated) for LINE OA
-// Version 2.33 - Official Bill Room No (674/1), Owner Name on Single Room Header & 2-Pocket Prepaid Lines
+// Version 2.38 - 4-pocket wallet (owner_advance), bilingual Debt Installment & rename เงินระดมทุน
 
 import React from 'react';
 import { BillCalculationResult, CondoConfig, MeterLog, Room } from '@/types/condo';
@@ -287,7 +287,7 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
               )}
               {bill.contribution_deducted > 0 && (
                 <tr className="border-b border-neutral-300 font-semibold">
-                  <td className="py-1 px-1">★ หักเครดิตสมทบทุน / Fund Credit</td>
+                  <td className="py-1 px-1">★ หักเงินระดมทุน / Fundraising Credit</td>
                   <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
                     -{fmtAmt(bill.contribution_deducted)}
                   </td>
@@ -301,6 +301,14 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
                   </td>
                 </tr>
               )}
+              {bill.owner_advance_deducted > 0 && (
+                <tr className="border-b border-neutral-300 font-semibold">
+                  <td className="py-1 px-1">★ หักเงินสำรองจ่าย / Owner Advance Credit</td>
+                  <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
+                    -{fmtAmt(bill.owner_advance_deducted)}
+                  </td>
+                </tr>
+              )}
               {bill.prepaid_deducted > 0 && (
                 <tr className="border-b border-neutral-300 font-semibold">
                   <td className="py-1 px-1">★ หักเงินฝากจ่ายบิล / Bill Deposit</td>
@@ -308,6 +316,27 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
                     -{fmtAmt(bill.prepaid_deducted)}
                   </td>
                 </tr>
+              )}
+              {bill.debt_installment_due > 0 && (
+                <>
+                  <tr className="border-b border-black font-bold bg-neutral-100">
+                    <td className="py-1 px-1">รวมยอดบิลปกติ / Regular Bill Subtotal</td>
+                    <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
+                      {fmtAmt(bill.regular_bill_amount)}
+                    </td>
+                  </tr>
+                  <tr className="bg-neutral-100 border-b border-black">
+                    <td colSpan={2} className="font-bold py-1 px-1.5 text-[11.5px]">
+                      ผ่อนชำระยอดค้าง / Debt Installment
+                    </td>
+                  </tr>
+                  <tr className="border-b border-neutral-300 font-semibold">
+                    <td className="py-1 px-1">• ชำระหักยอดค้าง / Debt Deduction</td>
+                    <td className="py-1 px-1 text-right font-mono whitespace-nowrap">
+                      +{fmtAmt(bill.debt_installment_due)}
+                    </td>
+                  </tr>
+                </>
               )}
               {isPartialInvoice && (
                 <tr className="border-b border-neutral-300 font-semibold">
@@ -392,6 +421,15 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
               <span className="font-bold text-black ml-1 text-[12px]">บาท</span>
             </div>
           </div>
+
+          {bill.debt_installment_due > 0 && (
+            <div className="border border-black bg-neutral-50 text-black rounded px-2.5 py-1.5 mb-1.5 text-[10px] leading-snug">
+              <div className="font-bold">สรุปยอดค้าง / Debt Balance Summary</div>
+              <div className="font-mono">
+                ยกมา / Prev: {fmtAmt(bill.debt_balance_before)} | หักรอบนี้ / Deducted: -{fmtAmt(bill.debt_installment_due)} | คงเหลือ / Balance: {fmtAmt(bill.debt_balance_after)} บ.
+              </div>
+            </div>
+          )}
 
           {/* Zone 2: Stacked Bold Bank Transfer Info + QR + Proof Note */}
           <div className="bg-white border border-black rounded text-black px-3 py-2 mb-1.5">
@@ -555,7 +593,7 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
             )}
             {bill.contribution_deducted > 0 && (
               <tr className="border-b border-neutral-300 font-semibold">
-                <td className="py-1 px-2">★ หักเครดิตสมทบทุน / Fund Credit</td>
+                <td className="py-1 px-2">★ หักเงินระดมทุน / Fundraising Credit</td>
                 <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
                   -{fmtAmt(bill.contribution_deducted)}
                 </td>
@@ -569,6 +607,14 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
                 </td>
               </tr>
             )}
+            {bill.owner_advance_deducted > 0 && (
+              <tr className="border-b border-neutral-300 font-semibold">
+                <td className="py-1 px-2">★ หักเงินสำรองจ่าย / Owner Advance Credit</td>
+                <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                  -{fmtAmt(bill.owner_advance_deducted)}
+                </td>
+              </tr>
+            )}
             {bill.prepaid_deducted > 0 && (
               <tr className="border-b border-neutral-300 font-semibold">
                 <td className="py-1 px-2">★ หักเงินฝากจ่ายบิล / Bill Deposit</td>
@@ -576,6 +622,27 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
                   -{fmtAmt(bill.prepaid_deducted)}
                 </td>
               </tr>
+            )}
+            {bill.debt_installment_due > 0 && (
+              <>
+                <tr className="border-b border-black font-bold bg-neutral-100">
+                  <td className="py-1 px-2">รวมยอดบิลปกติ / Regular Bill Subtotal</td>
+                  <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                    {fmtAmt(bill.regular_bill_amount)}
+                  </td>
+                </tr>
+                <tr className="bg-neutral-100 border-b border-black">
+                  <td colSpan={2} className="font-bold py-1 px-2 text-[12px]">
+                    ผ่อนชำระยอดค้าง / Debt Installment
+                  </td>
+                </tr>
+                <tr className="border-b border-neutral-300 font-semibold">
+                  <td className="py-1 px-2">• ชำระหักยอดค้าง / Debt Deduction</td>
+                  <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                    +{fmtAmt(bill.debt_installment_due)}
+                  </td>
+                </tr>
+              </>
             )}
             {isPartialInvoice && (
               <tr className="border-b border-neutral-300 font-semibold">
@@ -660,6 +727,15 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
             <span className="font-bold text-black ml-1.5 text-[13px]">บาท / THB</span>
           </div>
         </div>
+
+        {bill.debt_installment_due > 0 && (
+          <div className="border border-black bg-neutral-50 text-black rounded px-3 py-1.5 mb-1.5 text-[10.5px] leading-snug">
+            <span className="font-bold">สรุปยอดค้าง / Debt Balance Summary: </span>
+            <span className="font-mono">
+              ยกมา / Prev: {fmtAmt(bill.debt_balance_before)} | หักรอบนี้ / Deducted: -{fmtAmt(bill.debt_installment_due)} | คงเหลือ / Balance: {fmtAmt(bill.debt_balance_after)} บาท / THB
+            </span>
+          </div>
+        )}
 
         {/* Zone 2: Bank Full-Width Top + QR + Concise Proof Note */}
         <div className="bg-white border border-black rounded text-black px-3 py-2 mb-1.5">
@@ -784,9 +860,11 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
         bill.special_items +
         (bill.late_fee || 0) +
         bill.outstanding_balance +
+        bill.debt_installment_due +
         priorTotal -
         bill.contribution_deducted -
         bill.common_fee_prepaid_deducted -
+        bill.owner_advance_deducted -
         bill.prepaid_deducted -
         (isPartial ? paySummary.paidAmount : 0)
       ).toFixed(2)
@@ -805,11 +883,19 @@ export const ConsolidatedInvoiceA5Card: React.FC<ConsolidatedInvoiceA5CardProps>
         `${bill.special_items_note || 'รายการพิเศษ / Extra'} (${bill.special_items > 0 ? '+' : ''}${bill.special_items.toLocaleString()})`
       );
     }
-    if (bill.contribution_deducted > 0) subNotes.push(`หักเครดิต / Credit -${bill.contribution_deducted.toLocaleString()}`);
+    if (bill.contribution_deducted > 0) subNotes.push(`หักเงินระดมทุน / Fundraising -${bill.contribution_deducted.toLocaleString()}`);
     if (bill.common_fee_prepaid_deducted > 0) {
       subNotes.push(`หักส่วนกลางล่วงหน้า / CF Prepaid -${bill.common_fee_prepaid_deducted.toLocaleString()}`);
     }
+    if (bill.owner_advance_deducted > 0) {
+      subNotes.push(`หักเงินสำรองจ่าย / Owner Advance -${bill.owner_advance_deducted.toLocaleString()}`);
+    }
     if (bill.prepaid_deducted > 0) subNotes.push(`หักเงินฝาก / Deposit -${bill.prepaid_deducted.toLocaleString()}`);
+    if (bill.debt_installment_due > 0) {
+      subNotes.push(
+        `ชำระหักยอดค้าง / Debt Deduction +${bill.debt_installment_due.toLocaleString()} (คงเหลือ / Bal ${bill.debt_balance_after.toLocaleString()})`
+      );
+    }
     if (isPartial) subNotes.push(`จ่ายแล้ว / Paid -${paySummary.paidAmount.toLocaleString()}`);
 
     return {

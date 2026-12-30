@@ -158,12 +158,36 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
   const contributionDeducted = Math.max(0, Number(contributionDeductedStr) || 0);
   const isDeductionLocked = Boolean(meterLog?.is_paid || meterLog?.wallet_deduction_committed);
   const lockedPrepaid = isDeductionLocked ? Number(meterLog?.prepaid_deducted) || 0 : undefined;
-  const billCalcOpts = isDeductionLocked
+  const hasLockedDebtSnapshot = Boolean(
+    meterLog &&
+      (meterLog.is_paid || meterLog.debt_deduction_committed) &&
+      (Number(meterLog.debt_installment_due) > 0 || meterLog.debt_plan_id)
+  );
+  const lockedDebtSnapshot = hasLockedDebtSnapshot
     ? {
-        explicitCommonFeePrepaidDeducted: Number(meterLog?.common_fee_prepaid_deducted) || 0,
-        useLockedDeductions: true,
+        planId: meterLog?.debt_plan_id || null,
+        installmentDue: Math.max(0, Number(meterLog?.debt_installment_due) || 0),
+        balanceBefore:
+          meterLog?.debt_balance_before !== null && meterLog?.debt_balance_before !== undefined
+            ? Number(meterLog.debt_balance_before) || 0
+            : 0,
+        balanceAfter:
+          meterLog?.debt_balance_after !== null && meterLog?.debt_balance_after !== undefined
+            ? Number(meterLog.debt_balance_after) || 0
+            : 0,
       }
-    : undefined;
+    : null;
+  const billCalcOpts = {
+    ...(isDeductionLocked
+      ? {
+          explicitCommonFeePrepaidDeducted: Number(meterLog?.common_fee_prepaid_deducted) || 0,
+          explicitOwnerAdvanceDeducted: Number(meterLog?.owner_advance_deducted) || 0,
+          useLockedDeductions: true,
+        }
+      : {}),
+    debtPlan: room.active_debt_plan || null,
+    lockedDebtSnapshot,
+  };
 
   const previewBill = calculateBill(
     room,
@@ -287,7 +311,12 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
             special_items_note: finalSpecialNote || null,
             contribution_deducted: finalBill.contribution_deducted,
             common_fee_prepaid_deducted: finalBill.common_fee_prepaid_deducted,
+            owner_advance_deducted: finalBill.owner_advance_deducted,
             prepaid_deducted: finalBill.prepaid_deducted,
+            debt_plan_id: finalBill.debt_plan_id || null,
+            debt_installment_due: finalBill.debt_installment_due,
+            debt_balance_before: finalBill.debt_plan_id ? finalBill.debt_balance_before : null,
+            debt_balance_after: finalBill.debt_plan_id ? finalBill.debt_balance_after : null,
             total_amount: finalBill.total_amount,
             meter_photo_url: meterLog?.meter_photo_url || null,
             note: meterLog?.note || null,
@@ -697,15 +726,15 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
             )}
           </div>
 
-          {/* 3. จัดการยอดลดหย่อนเงินสมทบระดมทุน (Contribution Deduction Control) */}
+          {/* 3. จัดการยอดลดหย่อนเงินระดมทุน (Fundraising Credit Deduction Control) */}
           <div className="bg-emerald-50/70 p-3.5 rounded-xl border border-emerald-300 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="font-bold text-emerald-950 text-xs flex items-center gap-1.5">
-                  <span>💰 3. ยอดลดหย่อนจากเงินสมทบระดมทุน (Contribution Deduction)</span>
+                  <span>💰 3. ยอดลดหย่อนจากเงินระดมทุน (Fundraising Deduction)</span>
                 </div>
                 <div className="text-[11px] text-emerald-700 mt-0.5">
-                  ยอดเงินสมทบสะสมทั้งหมดของห้องนี้:{' '}
+                  ยอดเงินระดมทุนสะสมทั้งหมดของห้องนี้:{' '}
                   <b className="font-mono text-emerald-900 bg-emerald-100 px-1.5 py-0.5 rounded">
                     {totalContributionAvailable.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท
                   </b>
@@ -776,7 +805,7 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
                   </b>
                 </div>
                 <div className="flex justify-between text-[11px]">
-                  <span className="text-slate-500">เงินสมทบคงเหลือหลังหักบิลนี้:</span>
+                  <span className="text-slate-500">เงินระดมทุนคงเหลือหลังหักบิลนี้:</span>
                   <b className="font-mono text-emerald-700">
                     {Math.max(0, totalContributionAvailable - previewBill.contribution_deducted).toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
                   </b>
@@ -903,7 +932,7 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
             )}
             {previewBill.contribution_deducted > 0 && (
               <div className="flex justify-between text-[11px] text-emerald-400">
-                <span>★ หักเครดิตสมทบทุนซ่อมตึก:</span>
+                <span>★ หักเงินระดมทุน:</span>
                 <span className="font-mono">-{previewBill.contribution_deducted.toFixed(2)} บ.</span>
               </div>
             )}
@@ -913,10 +942,22 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
                 <span className="font-mono">-{previewBill.common_fee_prepaid_deducted.toFixed(2)} บ.</span>
               </div>
             )}
+            {previewBill.owner_advance_deducted > 0 && (
+              <div className="flex justify-between text-[11px] text-amber-300">
+                <span>★ หักเงินสำรองจ่าย:</span>
+                <span className="font-mono">-{previewBill.owner_advance_deducted.toFixed(2)} บ.</span>
+              </div>
+            )}
             {previewBill.prepaid_deducted > 0 && (
               <div className="flex justify-between text-[11px] text-sky-300">
                 <span>★ หักเงินฝากจ่ายบิล:</span>
                 <span className="font-mono">-{previewBill.prepaid_deducted.toFixed(2)} บ.</span>
+              </div>
+            )}
+            {previewBill.debt_installment_due > 0 && (
+              <div className="flex justify-between text-[11px] text-amber-300">
+                <span>• ชำระหักยอดค้าง / Debt Deduction:</span>
+                <span className="font-mono">+{previewBill.debt_installment_due.toFixed(2)} บ.</span>
               </div>
             )}
             {outstandingBalance > 0 && (

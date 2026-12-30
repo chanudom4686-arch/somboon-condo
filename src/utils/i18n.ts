@@ -17,7 +17,7 @@ export const i18n = {
     wastewaterCharge: 'ค่าบำบัดน้ำเสีย',
     commonFee: 'ค่าส่วนกลาง',
     specialItems: 'รายการพิเศษ / ปรับปรุง',
-    contributionCredit: 'หักเครดิตสมทบทุน',
+    contributionCredit: 'หักเงินระดมทุน',
     prepaidDeduction: 'หักเงินฝากล่วงหน้า',
     outstandingBalance: 'ยอดค้างชำระยกมา',
     lateFee: 'ค่าปรับล่าช้า',

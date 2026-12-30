@@ -1,22 +1,36 @@
 'use client';
 
-// Room Details & Wallet (Contribution Credit, Common Fee Prepaid & Bill Deposit) Modal
-// Version 2.35 - Add Advance/Annual Invoice Generator (before payment) & Audit-Safe Wallet Adjustment / Transfer
+// Room Details & 4-Pocket Wallet (Fundraising Credit, Common Fee Prepaid, Owner Advance & Bill Deposit) + Debt Restructure Plan Modal
+// Version 2.38 - Add Owner Advance pocket (per-room deduct mode + optional expense tx), Debt Restructure Plan tab & rename เงินระดมทุน
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Room, WalletLedgerItem, CondoConfig } from '@/types/condo';
+import {
+  Room,
+  WalletLedgerItem,
+  CondoConfig,
+  DebtRestructurePlan,
+  DebtPlanLedgerItem,
+  OwnerAdvanceDeductMode,
+} from '@/types/condo';
 import { createClient } from '@/utils/supabase/client';
-import { formatRoomNo, formatBillRoomNo, getCommonFeeForRoom } from '@/utils/billing';
+import { formatRoomNo, formatBillRoomNo, getCommonFeeForRoom, getLogPaidAmount } from '@/utils/billing';
 import { formatBankNameBilingual } from '@/components/InvoiceA5Card';
 import { toPng } from 'html-to-image';
 
-type WalletPocketType = 'common_fee_prepaid' | 'prepaid' | 'contribution';
+type WalletPocketType = 'common_fee_prepaid' | 'owner_advance' | 'prepaid' | 'contribution';
+
+const ALL_WALLET_TYPES: WalletPocketType[] = [
+  'common_fee_prepaid',
+  'owner_advance',
+  'prepaid',
+  'contribution',
+];
 
 const WALLET_META: Record<
   WalletPocketType,
   {
     labelTh: string;
-    column: 'common_fee_prepaid_credit' | 'prepaid_credit' | 'contribution_credit';
+    column: 'common_fee_prepaid_credit' | 'owner_advance_credit' | 'prepaid_credit' | 'contribution_credit';
     invoiceTitleTh: string;
     invoiceTitleEn: string;
   }
@@ -27,6 +41,12 @@ const WALLET_META: Record<
     invoiceTitleTh: 'เรียกเก็บค่าส่วนกลางล่วงหน้า (เฉพาะค่าส่วนกลาง)',
     invoiceTitleEn: 'Advance Common Area Fee Invoice (Common Fee Only)',
   },
+  owner_advance: {
+    labelTh: '🔧 เงินสำรองจ่าย',
+    column: 'owner_advance_credit',
+    invoiceTitleTh: 'บันทึกยอดเงินสำรองจ่ายแทนนิติบุคคล',
+    invoiceTitleEn: 'Owner Advance Payment Credit',
+  },
   prepaid: {
     labelTh: '💵 เงินฝากเพื่อจ่ายบิล',
     column: 'prepaid_credit',
@@ -34,10 +54,10 @@ const WALLET_META: Record<
     invoiceTitleEn: 'Prepaid Bill Deposit Invoice (Water / Wastewater / Common Fee / Other)',
   },
   contribution: {
-    labelTh: '💰 สมทบทุนซ่อมบำรุง',
+    labelTh: '💰 เงินระดมทุน',
     column: 'contribution_credit',
-    invoiceTitleTh: 'เรียกเก็บเงินสมทบทุนซ่อมบำรุงอาคารชุด',
-    invoiceTitleEn: 'Building Maintenance Fund Contribution Invoice',
+    invoiceTitleTh: 'เรียกเก็บเงินระดมทุนซ่อมบำรุงอาคารชุด',
+    invoiceTitleEn: 'Building Maintenance Fundraising Invoice',
   },
 };
 
@@ -103,7 +123,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
   const supabase = createClient();
   const advanceReceiptRef = useRef<HTMLDivElement>(null);
   const advanceInvoiceRef = useRef<HTMLDivElement>(null);
-  const [activeTab, setActiveTab] = useState<'info' | 'wallet' | 'status'>('info');
+  const [activeTab, setActiveTab] = useState<'info' | 'wallet' | 'debt' | 'status'>('info');
 
   const otherOwnerRooms = (allRooms || []).filter(
     (r) =>
@@ -134,9 +154,44 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
   const [walletPaymentMethod, setWalletPaymentMethod] = useState<'โอนเงิน' | 'เงินสด'>('โอนเงิน');
   const [coverageFrom, setCoverageFrom] = useState<string>(currentPeriod || '');
   const [coverageTo, setCoverageTo] = useState<string>('');
+  const [ownerAdvanceDeductMode, setOwnerAdvanceDeductMode] = useState<OwnerAdvanceDeductMode>(
+    room.owner_advance_deduct_mode === 'common_fee_only' ? 'common_fee_only' : 'full_bill'
+  );
+  const [recordAdvanceAsExpense, setRecordAdvanceAsExpense] = useState<boolean>(true);
+  const [advanceExpenseFund, setAdvanceExpenseFund] = useState<'operating' | 'maintenance_fund'>('maintenance_fund');
+  const [advanceExpenseCategory, setAdvanceExpenseCategory] = useState<string>('ค่าซ่อมบำรุงใหญ่ (เจ้าของห้องสำรองจ่าย)');
   const [ledger, setLedger] = useState<WalletLedgerItem[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+
+  // Debt Restructure Plan state
+  const [debtPlans, setDebtPlans] = useState<DebtRestructurePlan[]>([]);
+  const [debtLedger, setDebtLedger] = useState<DebtPlanLedgerItem[]>([]);
+  const [unpaidPriorLogs, setUnpaidPriorLogs] = useState<Array<{ id: string; period: string; total_amount: number; paid_amount: number; remaining: number }>>([]);
+  const [planOriginalDebtStr, setPlanOriginalDebtStr] = useState<string>('');
+  const [planMonthlyTargetStr, setPlanMonthlyTargetStr] = useState<string>('1000');
+  const [planStartPeriod, setPlanStartPeriod] = useState<string>(
+    currentPeriod || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }).slice(0, 7)
+  );
+  const [planAdminNote, setPlanAdminNote] = useState<string>('');
+  const [planConsolidatePrior, setPlanConsolidatePrior] = useState<boolean>(true);
+  const [editTargetStr, setEditTargetStr] = useState<string>('');
+  const [editNoteStr, setEditNoteStr] = useState<string>('');
+  const [extraPayAmountStr, setExtraPayAmountStr] = useState<string>('');
+  const [extraPayMethod, setExtraPayMethod] = useState<'โอนเงิน' | 'เงินสด'>('โอนเงิน');
+  const [extraPayRecordTx, setExtraPayRecordTx] = useState<boolean>(true);
+  const [extraPayNote, setExtraPayNote] = useState<string>('');
+  const [debtAdjustNewBalStr, setDebtAdjustNewBalStr] = useState<string>('');
+  const [debtAdjustReason, setDebtAdjustReason] = useState<string>('');
+  const [revertOnClose, setRevertOnClose] = useState<boolean>(true);
+
+  const activeDebtPlan = debtPlans.find((p) => p.status === 'active') || null;
+  const detectedPriorLogsTotal = Number(
+    unpaidPriorLogs.reduce((s, l) => s + l.remaining, 0).toFixed(2)
+  );
+  const detectedTotalArrears = Number(
+    ((Number(room.outstanding_balance) || 0) + detectedPriorLogsTotal).toFixed(2)
+  );
 
   // Advance / Annual receipt modal state
   const [advanceReceipt, setAdvanceReceipt] = useState<AdvanceReceiptState | null>(null);
@@ -187,12 +242,14 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
 
   const getLocalWalletBalance = (wt: WalletPocketType): number => {
     if (wt === 'common_fee_prepaid') return Number(room.common_fee_prepaid_credit) || 0;
+    if (wt === 'owner_advance') return Number(room.owner_advance_credit) || 0;
     if (wt === 'prepaid') return Number(room.prepaid_credit) || 0;
     return Number(room.contribution_credit) || 0;
   };
 
   const monthlyCommonFee = getCommonFeeForRoom(room, config);
   const currentCfPrepaid = Number(room.common_fee_prepaid_credit) || 0;
+  const currentOwnerAdvance = Number(room.owner_advance_credit) || 0;
   const approxCfMonths = monthlyCommonFee > 0 ? Math.floor(currentCfPrepaid / monthlyCommonFee) : 0;
 
   const computeEndPeriod = (startYm: string, months: number): string => {
@@ -233,9 +290,71 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
     if (data) setLedger(data as WalletLedgerItem[]);
   };
 
+  const loadDebtData = async () => {
+    const activePeriod =
+      currentPeriod || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }).slice(0, 7);
+    const [{ data: plansData }, { data: ledgerData }, { data: priorData }] = await Promise.all([
+      supabase
+        .from('debt_restructure_plans')
+        .select('*')
+        .eq('room_no', room.room_no)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('debt_plan_ledger')
+        .select('*')
+        .eq('room_no', room.room_no)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('meter_logs')
+        .select('id, period, total_amount, paid_amount, is_paid')
+        .eq('room_no', room.room_no)
+        .eq('is_paid', false)
+        .lt('period', activePeriod)
+        .order('period', { ascending: true }),
+    ]);
+
+    const plansList = (plansData || []) as DebtRestructurePlan[];
+    setDebtPlans(plansList);
+    setDebtLedger((ledgerData || []) as DebtPlanLedgerItem[]);
+
+    const priors = (priorData || [])
+      .map((row) => {
+        const tot = Math.max(0, Number(row.total_amount) || 0);
+        const paid = getLogPaidAmount(row);
+        const rem = Math.max(0, Number((tot - paid).toFixed(2)));
+        return {
+          id: row.id as string,
+          period: row.period as string,
+          total_amount: tot,
+          paid_amount: paid,
+          remaining: rem,
+        };
+      })
+      .filter((r) => r.remaining > 0);
+    setUnpaidPriorLogs(priors);
+
+    const activeP = plansList.find((p) => p.status === 'active') || null;
+    if (activeP) {
+      setEditTargetStr(String(activeP.monthly_target_amount || ''));
+      setEditNoteStr(activeP.approved_by_note || '');
+    } else {
+      const priorSum = priors.reduce((s, r) => s + r.remaining, 0);
+      const suggestedTotal = Number(((Number(room.outstanding_balance) || 0) + priorSum).toFixed(2));
+      setPlanOriginalDebtStr((prev) => (prev === '' ? String(suggestedTotal) : prev));
+    }
+  };
+
   useEffect(() => {
     loadLedger();
+    loadDebtData();
   }, [room.room_no]);
+
+  const emitRoomUpdated = (updatedRoom: Room, overridePlan?: DebtRestructurePlan | null) => {
+    onRoomUpdated({
+      ...updatedRoom,
+      active_debt_plan: overridePlan !== undefined ? overridePlan : (activeDebtPlan ?? room.active_debt_plan ?? null),
+    });
+  };
 
   const handleSaveInfo = async () => {
     setIsSubmitting(true);
@@ -279,13 +398,125 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
         }
       }
 
-      onRoomUpdated(data as Room);
+      emitRoomUpdated(data as Room);
       setMessage({
         text: `บันทึกข้อมูลสำเร็จ ${syncContactToAllRooms ? `(และซิงค์ข้อมูลไปยังอีก ${otherOwnerRooms.length} ห้องเรียบร้อย)` : ''}`,
         type: 'success',
       });
     } catch (err: any) {
       setMessage({ text: 'บันทึกล้มเหลว: ' + err.message, type: 'error' });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleToggleOwnerAdvanceMode = async (mode: OwnerAdvanceDeductMode) => {
+    setOwnerAdvanceDeductMode(mode);
+    setIsSubmitting(true);
+    setMessage(null);
+    try {
+      const { data: updatedRoom, error } = await supabase
+        .from('rooms')
+        .update({
+          owner_advance_deduct_mode: mode,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('room_no', room.room_no)
+        .select()
+        .single();
+      if (error) throw error;
+      emitRoomUpdated(updatedRoom as Room);
+      setMessage({
+        text:
+          mode === 'common_fee_only'
+            ? 'ตั้งค่าเงินสำรองจ่ายเป็น "หักเฉพาะค่าส่วนกลาง" เรียบร้อยแล้ว'
+            : 'ตั้งค่าเงินสำรองจ่ายเป็น "หักทั้งบิล" เรียบร้อยแล้ว',
+        type: 'success',
+      });
+    } catch (err: any) {
+      setMessage({ text: 'บันทึกโหมดการหักไม่สำเร็จ: ' + err.message, type: 'error' });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleAddOwnerAdvance = async () => {
+    const amount = parseFloat(walletAmount);
+    if (!amount || amount <= 0) {
+      setMessage({ text: 'กรุณากรอกจำนวนเงินสำรองจ่ายที่ถูกต้อง', type: 'error' });
+      return;
+    }
+
+    setIsSubmitting(true);
+    setMessage(null);
+    setAdvanceLineSuccess(null);
+    setAdvanceLineError(null);
+    try {
+      const nowIso = new Date().toISOString();
+      const txDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' });
+      const receiptNo = generateAdvanceReceiptNo();
+
+      const { data: freshRoom } = await supabase
+        .from('rooms')
+        .select('owner_advance_credit')
+        .eq('room_no', room.room_no)
+        .single();
+      const prevBal = Number(freshRoom?.owner_advance_credit ?? room.owner_advance_credit) || 0;
+      const newBalance = Number((prevBal + amount).toFixed(2));
+
+      const { data: updatedRoom, error: roomErr } = await supabase
+        .from('rooms')
+        .update({
+          owner_advance_credit: newBalance,
+          owner_advance_deduct_mode: ownerAdvanceDeductMode,
+          updated_at: nowIso,
+        })
+        .eq('room_no', room.room_no)
+        .select()
+        .single();
+
+      if (roomErr) throw roomErr;
+
+      const descTh = walletDesc.trim() || 'เจ้าของห้องสำรองจ่ายแทนนิติบุคคล';
+
+      await supabase.from('wallet_ledger').insert({
+        room_no: room.room_no,
+        wallet_type: 'owner_advance',
+        entry_type: 'credit_in',
+        amount,
+        balance_after: newBalance,
+        ref_period: currentPeriod || txDate.slice(0, 7),
+        description_th: descTh,
+        description_en: 'Owner advance payment credit recorded',
+        created_by: 'admin',
+      });
+
+      if (recordAdvanceAsExpense) {
+        const { error: txErr } = await supabase.from('transactions').insert({
+          fund_type: advanceExpenseFund,
+          type: 'expense',
+          category: advanceExpenseCategory.trim() || 'ค่าซ่อมบำรุง (เจ้าของห้องสำรองจ่าย)',
+          amount,
+          tx_date: txDate,
+          billing_period: currentPeriod || txDate.slice(0, 7),
+          room_no: room.room_no,
+          payment_method: 'สำรองจ่ายโดยเจ้าของห้อง',
+          is_paid: true,
+          note: `ห้อง ${formatBillRoomNo(room.room_no)} สำรองจ่ายแทนตึก: ${descTh} (อ้างอิง: ${receiptNo})`,
+        });
+        if (txErr) console.error('Owner advance expense transaction insert error:', txErr);
+      }
+
+      emitRoomUpdated(updatedRoom as Room);
+      loadLedger();
+      setWalletAmount('');
+      setWalletDesc('');
+      setMessage({
+        text: `บันทึกเงินสำรองจ่าย ${amount.toLocaleString()} บาท สำเร็จ${recordAdvanceAsExpense ? ' (และบันทึกรายจ่ายเข้าบัญชีตึกแล้ว)' : ''}`,
+        type: 'success',
+      });
+    } catch (err: any) {
+      setMessage({ text: 'เกิดข้อผิดพลาด: ' + err.message, type: 'error' });
     } finally {
       setIsSubmitting(false);
     }
@@ -321,8 +552,8 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
         entry_type: 'credit_in',
         amount,
         balance_after: newBalance,
-        description_th: walletDesc || 'สมทบทุนซ่อมบำรุงตึก',
-        description_en: 'Building maintenance fund contribution',
+        description_th: walletDesc || 'เงินระดมทุนซ่อมบำรุงตึก',
+        description_en: 'Building maintenance fundraising credit',
         created_by: 'admin',
       });
 
@@ -330,21 +561,21 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
       const { error: txErr } = await supabase.from('transactions').insert({
         fund_type: 'maintenance_fund',
         type: 'income',
-        category: 'เงินสมทบทุนซ่อมบำรุง',
+        category: 'เงินระดมทุนซ่อมบำรุง',
         amount,
         tx_date: txDate,
         billing_period: currentPeriod || txDate.slice(0, 7),
         room_no: room.room_no,
         payment_method: walletPaymentMethod,
-        note: `ห้อง ${formatRoomNo(room.room_no)} สมทบทุนซ่อมตึก (${walletDesc || '-'})`,
+        note: `ห้อง ${formatRoomNo(room.room_no)} เงินระดมทุนซ่อมตึก (${walletDesc || '-'})`,
       });
-      if (txErr) console.error('Contribution transaction insert error:', txErr);
+      if (txErr) console.error('Fundraising transaction insert error:', txErr);
 
-      onRoomUpdated(updatedRoom as Room);
+      emitRoomUpdated(updatedRoom as Room);
       setWalletAmount('');
       setWalletDesc('');
       loadLedger();
-      setMessage({ text: `บันทึกเงินสมทบทุน ${amount.toLocaleString()} บาท สำเร็จ`, type: 'success' });
+      setMessage({ text: `บันทึกเงินระดมทุน ${amount.toLocaleString()} บาท สำเร็จ`, type: 'success' });
     } catch (err: any) {
       setMessage({ text: 'เกิดข้อผิดพลาด: ' + err.message, type: 'error' });
     } finally {
@@ -423,7 +654,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
       });
       if (txErr) console.error('Common fee prepaid transaction insert error:', txErr);
 
-      onRoomUpdated(updatedRoom as Room);
+      emitRoomUpdated(updatedRoom as Room);
       loadLedger();
       setAdvanceReceipt({
         receiptNo,
@@ -514,7 +745,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
       });
       if (txErr) console.error('Bill deposit transaction insert error:', txErr);
 
-      onRoomUpdated(updatedRoom as Room);
+      emitRoomUpdated(updatedRoom as Room);
       loadLedger();
       setAdvanceReceipt({
         receiptNo,
@@ -640,24 +871,30 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
     const receiptNo = `${formatBillRoomNo(room.room_no)}-ADV-${bkkDate}-${bkkTime}`;
 
     const metaByType: Record<
-      'common_fee_prepaid' | 'prepaid' | 'contribution',
+      WalletPocketType,
       { titleTh: string; titleEn: string }
     > = {
       common_fee_prepaid: {
         titleTh: 'รับชำระค่าส่วนกลางล่วงหน้า (เฉพาะค่าส่วนกลาง)',
         titleEn: 'Advance Common Area Fee Payment (Common Fee Only)',
       },
+      owner_advance: {
+        titleTh: 'บันทึกยอดเงินสำรองจ่ายแทนนิติบุคคล',
+        titleEn: 'Owner Advance Payment Credit',
+      },
       prepaid: {
         titleTh: 'รับเงินฝากล่วงหน้าเพื่อจ่ายบิล (ค่าน้ำ/บำบัด/ส่วนกลาง/อื่นๆ)',
         titleEn: 'Prepaid Bill Deposit (Water / Wastewater / Common Fee / Other)',
       },
       contribution: {
-        titleTh: 'รับเงินสมทบทุนซ่อมบำรุงอาคารชุด',
-        titleEn: 'Building Maintenance Fund Contribution',
+        titleTh: 'รับเงินระดมทุนซ่อมบำรุงอาคารชุด',
+        titleEn: 'Building Maintenance Fundraising Credit',
       },
     };
-    const wType: 'common_fee_prepaid' | 'prepaid' | 'contribution' =
-      item.wallet_type === 'common_fee_prepaid' || item.wallet_type === 'contribution'
+    const wType: WalletPocketType =
+      item.wallet_type === 'common_fee_prepaid' ||
+      item.wallet_type === 'owner_advance' ||
+      item.wallet_type === 'contribution'
         ? item.wallet_type
         : 'prepaid';
     const meta = metaByType[wType];
@@ -835,7 +1072,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
     try {
       const { data: liveRoom, error: fetchErr } = await supabase
         .from('rooms')
-        .select('contribution_credit, common_fee_prepaid_credit, prepaid_credit')
+        .select('contribution_credit, common_fee_prepaid_credit, owner_advance_credit, prepaid_credit')
         .eq('room_no', room.room_no)
         .single();
       if (fetchErr) throw fetchErr;
@@ -883,7 +1120,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
       });
       if (ledgerErr) throw ledgerErr;
 
-      onRoomUpdated(updatedRoom as Room);
+      emitRoomUpdated(updatedRoom as Room);
       setAdjustNewBalanceStr('');
       setAdjustReason('');
       loadLedger();
@@ -917,7 +1154,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
     try {
       const { data: liveRoom, error: fetchErr } = await supabase
         .from('rooms')
-        .select('contribution_credit, common_fee_prepaid_credit, prepaid_credit')
+        .select('contribution_credit, common_fee_prepaid_credit, owner_advance_credit, prepaid_credit')
         .eq('room_no', room.room_no)
         .single();
       if (fetchErr) throw fetchErr;
@@ -985,7 +1222,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
       ]);
       if (ledgerErr) throw ledgerErr;
 
-      onRoomUpdated(updatedRoom as Room);
+      emitRoomUpdated(updatedRoom as Room);
       setTransferAmountStr('');
       setTransferNote('');
       loadLedger();
@@ -1003,12 +1240,12 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
   const handleForfeitContributionOnSale = async () => {
     const currentContrib = Number(room.contribution_credit) || 0;
     if (currentContrib <= 0) {
-      setMessage({ text: 'ห้องนี้ไม่มียอดสมทบคงเหลือ', type: 'error' });
+      setMessage({ text: 'ห้องนี้ไม่มียอดเงินระดมทุนคงเหลือ', type: 'error' });
       return;
     }
 
     const confirmAction = window.confirm(
-      `ยืนยันการตัดยอดเครดิตสมทบทุนจำนวน ${currentContrib.toLocaleString()} บาท ออกเนื่องจากมีการขาย/โอนห้องชุด?\n(ยอดนี้จะถูกเคลียร์เป็น 0 บาทตามนโยบาย)`
+      `ยืนยันการตัดยอดเครดิตเงินระดมทุนจำนวน ${currentContrib.toLocaleString()} บาท ออกเนื่องจากมีการขาย/โอนห้องชุด?\n(ยอดนี้จะถูกเคลียร์เป็น 0 บาทตามนโยบาย)`
     );
     if (!confirmAction) return;
 
@@ -1032,16 +1269,371 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
         entry_type: 'forfeit_on_sale',
         amount: -currentContrib,
         balance_after: 0,
-        description_th: 'ตัดเครดิตสมทบทุนคงเหลือเนื่องจากขาย/โอนห้อง',
-        description_en: 'Contribution credit forfeited upon room sale',
+        description_th: 'ตัดเครดิตเงินระดมทุนคงเหลือเนื่องจากขาย/โอนห้อง',
+        description_en: 'Fundraising credit forfeited upon room sale',
         created_by: 'admin',
       });
 
-      onRoomUpdated(updatedRoom as Room);
+      emitRoomUpdated(updatedRoom as Room);
       loadLedger();
-      setMessage({ text: `ตัดยอดเครดิตสมทบทุนเรียบร้อยแล้ว`, type: 'success' });
+      setMessage({ text: `ตัดยอดเครดิตเงินระดมทุนเรียบร้อยแล้ว`, type: 'success' });
     } catch (err: any) {
       setMessage({ text: 'เกิดข้อผิดพลาด: ' + err.message, type: 'error' });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // ==========================================
+  // DEBT RESTRUCTURE PLAN HANDLERS (Admin Only)
+  // ==========================================
+  const handleCreateDebtPlan = async () => {
+    const origDebt = Number(planOriginalDebtStr);
+    const monthlyTarget = Number(planMonthlyTargetStr);
+    if (Number.isNaN(origDebt) || origDebt <= 0) {
+      setMessage({ text: 'กรุณาระบุยอดหนี้ที่ตกลง (มากกว่า 0 บาท)', type: 'error' });
+      return;
+    }
+    if (Number.isNaN(monthlyTarget) || monthlyTarget <= 0) {
+      setMessage({ text: 'กรุณาระบุยอดจ่ายรวมต่อเดือน (มากกว่า 0 บาท)', type: 'error' });
+      return;
+    }
+    const startP = planStartPeriod.trim();
+    if (!/^\d{4}-\d{2}$/.test(startP)) {
+      setMessage({ text: 'รูปแบบรอบบิลเริ่มต้นไม่ถูกต้อง (เช่น 2027-01)', type: 'error' });
+      return;
+    }
+
+    const waived = Math.max(0, Number((detectedTotalArrears - origDebt).toFixed(2)));
+    const ok = window.confirm(
+      `ยืนยันเปิดแผนผ่อนชำระยอดค้าง ห้อง ${formatBillRoomNo(room.room_no)}?\n` +
+        `• ยอดหนี้ที่ตกลง: ${origDebt.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท\n` +
+        `• ยอดส่วนลด/ยกเว้น (ถ้ามี): ${waived.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท\n` +
+        `• ยอดจ่ายรวมต่อเดือน: ${monthlyTarget.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท/เดือน\n` +
+        `• เริ่มตั้งแต่รอบบิล: ${startP}` +
+        (planConsolidatePrior
+          ? `\n\nระบบจะล้างยอดค้างยกมา (outstanding_balance) เป็น 0 และปิดบิลค้างเก่าที่รวมเข้าแผนเป็น "โอนเข้าแผนผ่อนชำระ" (ไม่กระทบยอดรับเงินสดเดิม)`
+          : '')
+    );
+    if (!ok) return;
+
+    setIsSubmitting(true);
+    setMessage(null);
+    try {
+      const nowIso = new Date().toISOString();
+      const bkkDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' });
+
+      const { data: createdPlan, error: insErr } = await supabase
+        .from('debt_restructure_plans')
+        .insert({
+          room_no: room.room_no,
+          status: 'active',
+          monthly_target_amount: monthlyTarget,
+          original_debt_amount: origDebt,
+          waived_amount: waived,
+          remaining_debt_amount: origDebt,
+          start_period: startP,
+          approved_date: bkkDate,
+          approved_by_note: planAdminNote.trim() || null,
+          updated_at: nowIso,
+        })
+        .select()
+        .single();
+      if (insErr) throw insErr;
+
+      await supabase.from('debt_plan_ledger').insert({
+        plan_id: createdPlan.id,
+        room_no: room.room_no,
+        ref_period: startP,
+        entry_type: 'plan_created',
+        amount: origDebt,
+        balance_after: origDebt,
+        note: `เปิดแผนผ่อนชำระยอดค้าง (เป้าหมาย ${monthlyTarget.toLocaleString()} บ./เดือน${waived > 0 ? `, ลดหนี้ ${waived.toLocaleString()} บ.` : ''})${planAdminNote.trim() ? ` • ${planAdminNote.trim()}` : ''}`,
+        created_by: 'admin',
+      });
+
+      let latestRoomRow: Room | null = null;
+      if (planConsolidatePrior) {
+        // Clear rooms.outstanding_balance to prevent double-counting
+        const { data: updRoom } = await supabase
+          .from('rooms')
+          .update({
+            outstanding_balance: 0,
+            updated_at: nowIso,
+          })
+          .eq('room_no', room.room_no)
+          .select()
+          .single();
+        if (updRoom) latestRoomRow = updRoom as Room;
+        setOutstandingBalance('0');
+
+        // Mark prior unpaid logs as consolidated WITHOUT touching paid_amount
+        for (const pLog of unpaidPriorLogs) {
+          await supabase
+            .from('meter_logs')
+            .update({
+              is_paid: true,
+              paid_type: 'โอนเข้าแผนผ่อนชำระ',
+              note: `โอนยอดค้างเข้าแผนผ่อนชำระ (Ref: ${createdPlan.id.slice(0, 8)})`,
+            })
+            .eq('id', pLog.id);
+        }
+      }
+
+      if (!latestRoomRow) {
+        const { data: refetchRoom } = await supabase
+          .from('rooms')
+          .select('*')
+          .eq('room_no', room.room_no)
+          .single();
+        if (refetchRoom) latestRoomRow = refetchRoom as Room;
+      }
+
+      await loadDebtData();
+      if (latestRoomRow) emitRoomUpdated(latestRoomRow, createdPlan as DebtRestructurePlan);
+      setPlanAdminNote('');
+      setMessage({ text: 'เปิดแผนผ่อนชำระยอดค้างเรียบร้อยแล้ว', type: 'success' });
+    } catch (err: any) {
+      setMessage({ text: 'เปิดแผนไม่สำเร็จ: ' + err.message, type: 'error' });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleUpdateDebtPlanSettings = async () => {
+    if (!activeDebtPlan) return;
+    const newTarget = Number(editTargetStr);
+    if (Number.isNaN(newTarget) || newTarget <= 0) {
+      setMessage({ text: 'กรุณาระบุยอดจ่ายรวมต่อเดือนที่ถูกต้อง', type: 'error' });
+      return;
+    }
+
+    setIsSubmitting(true);
+    setMessage(null);
+    try {
+      const { data: updatedPlan, error } = await supabase
+        .from('debt_restructure_plans')
+        .update({
+          monthly_target_amount: newTarget,
+          approved_by_note: editNoteStr.trim() || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', activeDebtPlan.id)
+        .select()
+        .single();
+      if (error) throw error;
+
+      await loadDebtData();
+      emitRoomUpdated(room, updatedPlan as DebtRestructurePlan);
+      setMessage({ text: 'อัปเดตเงื่อนไขแผนผ่อนชำระเรียบร้อยแล้ว', type: 'success' });
+    } catch (err: any) {
+      setMessage({ text: 'อัปเดตแผนไม่สำเร็จ: ' + err.message, type: 'error' });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleExtraDebtPayment = async () => {
+    if (!activeDebtPlan) return;
+    const amt = parseFloat(extraPayAmountStr);
+    if (!amt || amt <= 0) {
+      setMessage({ text: 'กรุณาระบุจำนวนเงินที่รับชำระเพิ่ม', type: 'error' });
+      return;
+    }
+    const liveRem = Number(activeDebtPlan.remaining_debt_amount) || 0;
+    const applied = Math.min(liveRem, amt);
+    const newRem = Math.max(0, Number((liveRem - applied).toFixed(2)));
+    const nextStatus = newRem <= 0 ? 'completed' : 'active';
+
+    setIsSubmitting(true);
+    setMessage(null);
+    try {
+      const nowIso = new Date().toISOString();
+      const txDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' });
+      const activePeriod = currentPeriod || txDate.slice(0, 7);
+
+      const { data: updatedPlan, error } = await supabase
+        .from('debt_restructure_plans')
+        .update({
+          remaining_debt_amount: newRem,
+          status: nextStatus,
+          updated_at: nowIso,
+        })
+        .eq('id', activeDebtPlan.id)
+        .select()
+        .single();
+      if (error) throw error;
+
+      await supabase.from('debt_plan_ledger').insert({
+        plan_id: activeDebtPlan.id,
+        room_no: room.room_no,
+        ref_period: activePeriod,
+        entry_type: 'extra_payment',
+        amount: -applied,
+        balance_after: newRem,
+        note: `รับชำระโปะยอดค้างเพิ่ม (${extraPayMethod})${extraPayNote.trim() ? ` • ${extraPayNote.trim()}` : ''}`,
+        created_by: 'admin',
+      });
+
+      if (extraPayRecordTx) {
+        await supabase.from('transactions').insert({
+          fund_type: 'operating',
+          type: 'income',
+          category: 'รับชำระหนี้ค้าง (โปะเพิ่ม)',
+          amount: applied,
+          tx_date: txDate,
+          billing_period: activePeriod,
+          room_no: room.room_no,
+          payment_method: extraPayMethod,
+          note: `ห้อง ${formatBillRoomNo(room.room_no)} ชำระหักยอดค้างเพิ่มเติม (${extraPayNote.trim() || extraPayMethod})`,
+        });
+      }
+
+      setExtraPayAmountStr('');
+      setExtraPayNote('');
+      await loadDebtData();
+      emitRoomUpdated(room, nextStatus === 'active' ? (updatedPlan as DebtRestructurePlan) : null);
+      setMessage({
+        text: `บันทึกรับชำระเพิ่ม ${applied.toLocaleString()} บาท สำเร็จ${nextStatus === 'completed' ? ' (ปิดแผนเรียบร้อย!)' : ''}`,
+        type: 'success',
+      });
+    } catch (err: any) {
+      setMessage({ text: 'บันทึกชำระเพิ่มไม่สำเร็จ: ' + err.message, type: 'error' });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleAdjustDebtBalance = async () => {
+    if (!activeDebtPlan) return;
+    if (debtAdjustNewBalStr.trim() === '') {
+      setMessage({ text: 'กรุณาระบุยอดหนี้คงเหลือใหม่', type: 'error' });
+      return;
+    }
+    const newBal = Number(debtAdjustNewBalStr);
+    if (Number.isNaN(newBal) || newBal < 0) {
+      setMessage({ text: 'ยอดหนี้คงเหลือต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป', type: 'error' });
+      return;
+    }
+    const reason = debtAdjustReason.trim();
+    if (!reason) {
+      setMessage({ text: 'กรุณาระบุเหตุผลในการปรับยอดหนี้', type: 'error' });
+      return;
+    }
+    const oldBal = Number(activeDebtPlan.remaining_debt_amount) || 0;
+    const diff = Number((newBal - oldBal).toFixed(2));
+    if (Math.abs(diff) < 0.001) {
+      setMessage({ text: 'ยอดใหม่เท่ากับยอดปัจจุบัน ไม่มีการเปลี่ยนแปลง', type: 'error' });
+      return;
+    }
+
+    const ok = window.confirm(
+      `ยืนยันปรับยอดหนี้คงเหลือ ห้อง ${formatBillRoomNo(room.room_no)}?\n` +
+        `• ยอดเดิม: ${oldBal.toLocaleString()} บาท\n• ยอดใหม่: ${newBal.toLocaleString()} บาท\n• ส่วนต่าง: ${diff > 0 ? '+' : ''}${diff.toLocaleString()} บาท\n• เหตุผล: ${reason}`
+    );
+    if (!ok) return;
+
+    setIsSubmitting(true);
+    setMessage(null);
+    try {
+      const nextStatus = newBal <= 0 ? 'completed' : 'active';
+      const { data: updatedPlan, error } = await supabase
+        .from('debt_restructure_plans')
+        .update({
+          remaining_debt_amount: newBal,
+          status: nextStatus,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', activeDebtPlan.id)
+        .select()
+        .single();
+      if (error) throw error;
+
+      await supabase.from('debt_plan_ledger').insert({
+        plan_id: activeDebtPlan.id,
+        room_no: room.room_no,
+        ref_period: currentPeriod || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }).slice(0, 7),
+        entry_type: 'adjustment',
+        amount: diff,
+        balance_after: newBal,
+        note: `[ปรับยอดหนี้] ${reason}`,
+        created_by: 'admin',
+      });
+
+      setDebtAdjustNewBalStr('');
+      setDebtAdjustReason('');
+      await loadDebtData();
+      emitRoomUpdated(room, nextStatus === 'active' ? (updatedPlan as DebtRestructurePlan) : null);
+      setMessage({ text: `ปรับยอดหนี้คงเหลือเป็น ${newBal.toLocaleString()} บาท เรียบร้อยแล้ว`, type: 'success' });
+    } catch (err: any) {
+      setMessage({ text: 'ปรับยอดหนี้ไม่สำเร็จ: ' + err.message, type: 'error' });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCloseDebtPlan = async (targetStatus: 'cancelled' | 'defaulted') => {
+    if (!activeDebtPlan) return;
+    const rem = Number(activeDebtPlan.remaining_debt_amount) || 0;
+    const label = targetStatus === 'defaulted' ? 'ปิดแผน (ผิดนัดชำระ)' : 'ยกเลิกแผนผ่อนชำระ';
+    const ok = window.confirm(
+      `ยืนยัน${label} ห้อง ${formatBillRoomNo(room.room_no)}?\n` +
+        (revertOnClose && rem > 0
+          ? `• ระบบจะโอนยอดหนี้คงเหลือ ${rem.toLocaleString()} บาท กลับไปเป็นยอดค้างยกมา (outstanding_balance)`
+          : '• ระบบจะไม่โอนยอดหนี้กลับไปที่ outstanding_balance')
+    );
+    if (!ok) return;
+
+    setIsSubmitting(true);
+    setMessage(null);
+    try {
+      const nowIso = new Date().toISOString();
+      const { error } = await supabase
+        .from('debt_restructure_plans')
+        .update({
+          status: targetStatus,
+          updated_at: nowIso,
+        })
+        .eq('id', activeDebtPlan.id);
+      if (error) throw error;
+
+      await supabase.from('debt_plan_ledger').insert({
+        plan_id: activeDebtPlan.id,
+        room_no: room.room_no,
+        ref_period: currentPeriod || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }).slice(0, 7),
+        entry_type: 'default_revert',
+        amount: 0,
+        balance_after: rem,
+        note: `${label}${revertOnClose && rem > 0 ? ` — โอนยอด ${rem.toLocaleString()} บ. กลับไปที่ค้างยกมา` : ''}`,
+        created_by: 'admin',
+      });
+
+      let latestRoomRow = room;
+      if (revertOnClose && rem > 0) {
+        const { data: liveRoom } = await supabase
+          .from('rooms')
+          .select('outstanding_balance')
+          .eq('room_no', room.room_no)
+          .single();
+        const nextOutstanding = Number(((Number(liveRoom?.outstanding_balance) || 0) + rem).toFixed(2));
+        const { data: updRoom } = await supabase
+          .from('rooms')
+          .update({
+            outstanding_balance: nextOutstanding,
+            updated_at: nowIso,
+          })
+          .eq('room_no', room.room_no)
+          .select()
+          .single();
+        if (updRoom) latestRoomRow = updRoom as Room;
+        setOutstandingBalance(String(nextOutstanding));
+      }
+
+      await loadDebtData();
+      emitRoomUpdated(latestRoomRow, null);
+      setMessage({ text: `${label}เรียบร้อยแล้ว`, type: 'success' });
+    } catch (err: any) {
+      setMessage({ text: 'ดำเนินการไม่สำเร็จ: ' + err.message, type: 'error' });
     } finally {
       setIsSubmitting(false);
     }
@@ -1065,36 +1657,46 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex border-b border-[#D9E2EC] bg-[#EDF2F7] text-xs font-medium">
+        <div className="flex border-b border-[#D9E2EC] bg-[#EDF2F7] text-[11px] font-medium overflow-x-auto">
           <button
             onClick={() => setActiveTab('info')}
-            className={`flex-1 py-2.5 border-b-2 text-center cursor-pointer transition ${
+            className={`flex-1 min-w-[88px] py-2.5 px-1 border-b-2 text-center cursor-pointer transition ${
               activeTab === 'info'
                 ? 'border-[#1E3A5F] text-[#1E3A5F] font-bold bg-white'
                 : 'border-transparent text-[#52657A] hover:text-[#1E3A5F]'
             }`}
           >
-            📋 ข้อมูลห้อง & ผู้ติดต่อ
+            📋 ข้อมูลห้อง
           </button>
           <button
             onClick={() => setActiveTab('wallet')}
-            className={`flex-1 py-2.5 border-b-2 text-center ${
+            className={`flex-1 min-w-[96px] py-2.5 px-1 border-b-2 text-center cursor-pointer transition ${
               activeTab === 'wallet'
                 ? 'border-blue-600 text-blue-600 font-bold bg-white'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
-            💰 เครดิตสมทบ & เงินฝาก
+            💰 กระเป๋าเงิน (4)
+          </button>
+          <button
+            onClick={() => setActiveTab('debt')}
+            className={`flex-1 min-w-[100px] py-2.5 px-1 border-b-2 text-center cursor-pointer transition ${
+              activeTab === 'debt'
+                ? 'border-amber-600 text-amber-700 font-bold bg-white'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            📑 ผ่อนยอดค้าง{activeDebtPlan ? ' •' : ''}
           </button>
           <button
             onClick={() => setActiveTab('status')}
-            className={`flex-1 py-2.5 border-b-2 text-center ${
+            className={`flex-1 min-w-[88px] py-2.5 px-1 border-b-2 text-center cursor-pointer transition ${
               activeTab === 'status'
                 ? 'border-blue-600 text-blue-600 font-bold bg-white'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
-            ⚠️ สถานะห้อง & หนี้ค้าง
+            ⚠️ สถานะห้อง
           </button>
         </div>
 
@@ -1294,21 +1896,11 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
           </div>
         )}
 
-        {/* Tab 2: Wallets (Contribution, Common Fee Prepaid & Bill Deposit) */}
+        {/* Tab 2: 4-Pocket Wallets (Fundraising Credit, Common Fee Prepaid, Owner Advance & Bill Deposit) */}
         {activeTab === 'wallet' && (
           <div className="p-4 space-y-4 overflow-y-auto flex-1 text-xs">
-            {/* 3 Wallet Balance Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl">
-                <div className="text-emerald-800 font-bold text-[11px] mb-0.5">💰 เครดิตสมทบทุน</div>
-                <div className="text-lg font-bold text-emerald-900 font-mono">
-                  {(Number(room.contribution_credit) || 0).toLocaleString()} <span className="text-[11px] font-normal">บ.</span>
-                </div>
-                <div className="text-[10px] text-emerald-700 mt-1 leading-tight">
-                  *เว้นไว้รอแนวทางการคืน (หักเฉพาะค่าส่วนกลาง)
-                </div>
-              </div>
-
+            {/* 4 Wallet Balance Cards (2x2 Grid) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div className="bg-indigo-50 border border-indigo-300 p-3 rounded-xl">
                 <div className="text-indigo-800 font-bold text-[11px] mb-0.5">🏠 ค่าส่วนกลางล่วงหน้า</div>
                 <div className="text-lg font-bold text-indigo-950 font-mono">
@@ -1321,7 +1913,40 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                   {room.common_fee_paid_until ? (
                     <>ถึงงวด <b>{room.common_fee_paid_until}</b><br /></>
                   ) : null}
-                  *หักเฉพาะค่าส่วนกลาง (ไม่กินค่าน้ำผู้เช่า)
+                  *หักเฉพาะค่าส่วนกลาง (ลำดับที่ 1)
+                </div>
+              </div>
+
+              <div className="bg-amber-50 border border-amber-300 p-3 rounded-xl">
+                <div className="text-amber-900 font-bold text-[11px] mb-0.5">🔧 เงินสำรองจ่าย</div>
+                <div className="text-lg font-bold text-amber-950 font-mono">
+                  {currentOwnerAdvance.toLocaleString()} <span className="text-[11px] font-normal">บ.</span>
+                </div>
+                <div className="mt-1.5 flex gap-1">
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => handleToggleOwnerAdvanceMode('full_bill')}
+                    className={`flex-1 py-1 px-1.5 rounded text-[10px] font-bold border transition ${
+                      ownerAdvanceDeductMode === 'full_bill'
+                        ? 'bg-amber-600 text-white border-amber-700'
+                        : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
+                    }`}
+                  >
+                    หักทั้งบิล
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => handleToggleOwnerAdvanceMode('common_fee_only')}
+                    className={`flex-1 py-1 px-1.5 rounded text-[10px] font-bold border transition ${
+                      ownerAdvanceDeductMode === 'common_fee_only'
+                        ? 'bg-amber-600 text-white border-amber-700'
+                        : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
+                    }`}
+                  >
+                    เฉพาะส่วนกลาง
+                  </button>
                 </div>
               </div>
 
@@ -1332,6 +1957,16 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                 </div>
                 <div className="text-[10px] text-sky-700 mt-1 leading-tight">
                   *หักทั้งบิล (น้ำ + บำบัด + ส่วนกลาง + อื่นๆ)
+                </div>
+              </div>
+
+              <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl">
+                <div className="text-emerald-800 font-bold text-[11px] mb-0.5">💰 เงินระดมทุน</div>
+                <div className="text-lg font-bold text-emerald-900 font-mono">
+                  {(Number(room.contribution_credit) || 0).toLocaleString()} <span className="text-[11px] font-normal">บ.</span>
+                </div>
+                <div className="text-[10px] text-emerald-700 mt-1 leading-tight">
+                  *พักยอดรอข้อสรุป (ไม่หักอัตโนมัติ)
                 </div>
               </div>
             </div>
@@ -1441,13 +2076,59 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                   💵 รับเงินฝากจ่ายบิล (หักทั้งบิล)
                 </button>
               </div>
+
+              {/* Owner Advance Section with Optional Expense Transaction */}
+              <div className="border border-amber-300 bg-amber-50/70 rounded-lg p-2.5 space-y-2">
+                <label className="flex items-start gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={recordAdvanceAsExpense}
+                    onChange={(e) => setRecordAdvanceAsExpense(e.target.checked)}
+                    className="w-3.5 h-3.5 mt-0.5 text-amber-600 rounded"
+                  />
+                  <span className="text-[11px] text-amber-950 leading-tight">
+                    <b>บันทึกรายจ่ายเข้าบัญชีตึก (transactions) พร้อมกัน</b>
+                    <span className="block text-[10px] text-amber-800">
+                      แนะนำให้ติ๊กเมื่อเจ้าของห้องออกเงินจ่ายร้านค้า/ผู้รับเหมาแทนตึกโดยตรง
+                    </span>
+                  </span>
+                </label>
+                {recordAdvanceAsExpense && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    <select
+                      value={advanceExpenseFund}
+                      onChange={(e) => setAdvanceExpenseFund(e.target.value as 'operating' | 'maintenance_fund')}
+                      className="border border-amber-300 rounded p-1.5 bg-white text-[11px]"
+                    >
+                      <option value="maintenance_fund">กองทุนซ่อมบำรุงใหญ่</option>
+                      <option value="operating">กองทุนดำเนินงานปกติ</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={advanceExpenseCategory}
+                      onChange={(e) => setAdvanceExpenseCategory(e.target.value)}
+                      placeholder="หมวดรายจ่าย เช่น ซ่อมปั๊มน้ำ"
+                      className="border border-amber-300 rounded p-1.5 bg-white text-[11px]"
+                    />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={handleAddOwnerAdvance}
+                  className="w-full py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[11.5px] disabled:opacity-50"
+                >
+                  🔧 ＋ บันทึกเงินสำรองจ่าย (โหมด: {ownerAdvanceDeductMode === 'common_fee_only' ? 'เฉพาะส่วนกลาง' : 'หักทั้งบิล'})
+                </button>
+              </div>
+
               <button
                 type="button"
                 disabled={isSubmitting}
                 onClick={handleAddContribution}
                 className="w-full py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-lg text-[11px] disabled:opacity-50"
               >
-                💰 ＋ สมทบทุนซ่อมตึก (กองทุนซ่อมบำรุง)
+                💰 ＋ เงินระดมทุนซ่อมตึก (กองทุนซ่อมบำรุง)
               </button>
               <button
                 type="button"
@@ -1513,11 +2194,14 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                           <option value="common_fee_prepaid">
                             🏠 ค่าส่วนกลางล่วงหน้า (ปัจจุบัน {getLocalWalletBalance('common_fee_prepaid').toLocaleString()} บ.)
                           </option>
+                          <option value="owner_advance">
+                            🔧 เงินสำรองจ่าย (ปัจจุบัน {getLocalWalletBalance('owner_advance').toLocaleString()} บ.)
+                          </option>
                           <option value="prepaid">
                             💵 เงินฝากเพื่อจ่ายบิล (ปัจจุบัน {getLocalWalletBalance('prepaid').toLocaleString()} บ.)
                           </option>
                           <option value="contribution">
-                            💰 เครดิตสมทบทุน (ปัจจุบัน {getLocalWalletBalance('contribution').toLocaleString()} บ.)
+                            💰 เงินระดมทุน (ปัจจุบัน {getLocalWalletBalance('contribution').toLocaleString()} บ.)
                           </option>
                         </select>
                       </div>
@@ -1595,9 +2279,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                               const nextFrom = e.target.value as WalletPocketType;
                               setTransferFrom(nextFrom);
                               if (nextFrom === transferTo) {
-                                const fallback = (['common_fee_prepaid', 'prepaid', 'contribution'] as WalletPocketType[]).find(
-                                  (w) => w !== nextFrom
-                                );
+                                const fallback = ALL_WALLET_TYPES.find((w) => w !== nextFrom);
                                 if (fallback) setTransferTo(fallback);
                               }
                             }}
@@ -1609,8 +2291,11 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                             <option value="common_fee_prepaid">
                               🏠 ส่วนกลางล่วงหน้า ({getLocalWalletBalance('common_fee_prepaid').toLocaleString()} บ.)
                             </option>
+                            <option value="owner_advance">
+                              🔧 เงินสำรองจ่าย ({getLocalWalletBalance('owner_advance').toLocaleString()} บ.)
+                            </option>
                             <option value="contribution">
-                              💰 สมทบทุน ({getLocalWalletBalance('contribution').toLocaleString()} บ.)
+                              💰 เงินระดมทุน ({getLocalWalletBalance('contribution').toLocaleString()} บ.)
                             </option>
                           </select>
                         </div>
@@ -1621,7 +2306,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                             onChange={(e) => setTransferTo(e.target.value as WalletPocketType)}
                             className="w-full border rounded-lg p-1.5 bg-white font-semibold"
                           >
-                            {(['common_fee_prepaid', 'prepaid', 'contribution'] as WalletPocketType[])
+                            {ALL_WALLET_TYPES
                               .filter((w) => w !== transferFrom)
                               .map((w) => (
                                 <option key={w} value={w}>
@@ -1674,14 +2359,14 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
             <div className="border border-amber-200 bg-amber-50/70 p-3 rounded-xl flex items-center justify-between">
               <div>
                 <div className="font-bold text-amber-900">กรณีขายห้องชุด / โอนกรรมสิทธิ์</div>
-                <div className="text-[11px] text-amber-700">ตัดยอดสมทบทุนคงเหลือออกตามนโยบาย</div>
+                <div className="text-[11px] text-amber-700">ตัดยอดเงินระดมทุนคงเหลือออกตามนโยบาย</div>
               </div>
               <button
                 type="button"
                 onClick={handleForfeitContributionOnSale}
                 className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[11px]"
               >
-                ตัดเครดิตสมทบออก
+                ตัดเครดิตเงินระดมทุนออก
               </button>
             </div>
 
@@ -1708,12 +2393,16 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                             ? 'bg-emerald-100 text-emerald-800'
                             : item.wallet_type === 'common_fee_prepaid'
                             ? 'bg-indigo-100 text-indigo-800'
+                            : item.wallet_type === 'owner_advance'
+                            ? 'bg-amber-100 text-amber-900'
                             : 'bg-sky-100 text-sky-800';
                         const badgeLabel =
                           item.wallet_type === 'contribution'
-                            ? 'สมทบทุน'
+                            ? 'เงินระดมทุน'
                             : item.wallet_type === 'common_fee_prepaid'
                             ? 'ส่วนกลางล่วงหน้า'
+                            : item.wallet_type === 'owner_advance'
+                            ? 'สำรองจ่าย'
                             : 'ฝากจ่ายบิล';
                         const canPrintReceipt = item.entry_type === 'credit_in' && Number(item.amount) > 0;
                         return (
@@ -1775,7 +2464,358 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
           </div>
         )}
 
-        {/* Tab 3: Status / Problem Room */}
+        {/* Tab 3: Debt Restructure Plan (Single Mode: Fixed Monthly Total Cap) */}
+        {activeTab === 'debt' && (
+          <div className="p-4 space-y-4 overflow-y-auto flex-1 text-xs">
+            {!activeDebtPlan ? (
+              <div className="space-y-3">
+                <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-1">
+                  <div className="font-bold text-amber-950">สรุปยอดค้างที่ตรวจพบในระบบ</div>
+                  <div className="flex justify-between text-[11px] text-amber-900">
+                    <span>ค้างยกมา (outstanding_balance):</span>
+                    <span className="font-mono font-bold">{(Number(room.outstanding_balance) || 0).toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.</span>
+                  </div>
+                  <div className="flex justify-between text-[11px] text-amber-900">
+                    <span>บิลค้างรอบก่อน ({unpaidPriorLogs.length} รอบ):</span>
+                    <span className="font-mono font-bold">{detectedPriorLogsTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.</span>
+                  </div>
+                  <div className="flex justify-between text-xs font-extrabold text-amber-950 border-t border-amber-300 pt-1">
+                    <span>รวมยอดค้างที่ตรวจพบ:</span>
+                    <span className="font-mono">{detectedTotalArrears.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.</span>
+                  </div>
+                </div>
+
+                <div className="border rounded-xl p-3 bg-slate-50 space-y-2.5">
+                  <div className="font-bold text-slate-900">เปิดแผนผ่อนชำระยอดค้าง (กำหนดยอดจ่ายรวมต่อเดือน)</div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-slate-600 block mb-1">ยอดหนี้ที่ตกลง (บาท)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={planOriginalDebtStr}
+                        onChange={(e) => setPlanOriginalDebtStr(e.target.value)}
+                        placeholder={String(detectedTotalArrears)}
+                        className="w-full border rounded-lg p-1.5 bg-white font-mono font-bold text-rose-700"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-slate-600 block mb-1">ยอดจ่ายรวมต่อเดือน (บาท)</label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="any"
+                        value={planMonthlyTargetStr}
+                        onChange={(e) => setPlanMonthlyTargetStr(e.target.value)}
+                        placeholder="เช่น 1000"
+                        className="w-full border rounded-lg p-1.5 bg-white font-mono font-bold text-blue-700"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-slate-600 block mb-1">เริ่มตั้งแต่รอบบิล</label>
+                      <input
+                        type="text"
+                        value={planStartPeriod}
+                        onChange={(e) => setPlanStartPeriod(e.target.value)}
+                        placeholder="เช่น 2027-01"
+                        className="w-full border rounded-lg p-1.5 bg-white font-mono"
+                      />
+                    </div>
+                    <div className="flex flex-col justify-end">
+                      <div className="border rounded-lg p-1.5 bg-white text-[11px] font-mono text-slate-700 text-center">
+                        ส่วนลด/ยกเว้น:{' '}
+                        <b>
+                          {Math.max(
+                            0,
+                            Number((detectedTotalArrears - (Number(planOriginalDebtStr) || 0)).toFixed(2))
+                          ).toLocaleString()}
+                        </b>{' '}
+                        บ.
+                      </div>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-slate-600 block mb-1">
+                      หมายเหตุภายในแอดมิน <span className="text-[10px] text-slate-400">(ไม่แสดงบนบิล/ใบเสร็จ)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={planAdminNote}
+                      onChange={(e) => setPlanAdminNote(e.target.value)}
+                      placeholder="บันทึกอ้างอิงภายใน เช่น วันที่มติ / ชื่อผู้ติดต่อ"
+                      className="w-full border rounded-lg p-1.5 bg-white"
+                    />
+                  </div>
+                  <label className="flex items-start gap-2 cursor-pointer select-none bg-white border border-slate-200 rounded-lg p-2">
+                    <input
+                      type="checkbox"
+                      checked={planConsolidatePrior}
+                      onChange={(e) => setPlanConsolidatePrior(e.target.checked)}
+                      className="w-3.5 h-3.5 mt-0.5 text-amber-600 rounded"
+                    />
+                    <span className="text-[10.5px] text-slate-700 leading-tight">
+                      รวมยอดค้างเก่าเข้าแผนนี้ (ล้างค้างยกมาเป็น 0 และปิดบิลค้างเก่าเป็น &quot;โอนเข้าแผนผ่อนชำระ&quot; เพื่อไม่ให้คิดซ้ำหรือคิดค่าปรับทับ)
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={handleCreateDebtPlan}
+                    className="w-full py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg disabled:opacity-50"
+                  >
+                    📑 เปิดแผนผ่อนชำระยอดค้าง
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {/* Active Plan Summary Card */}
+                {(() => {
+                  const orig = Math.max(0, Number(activeDebtPlan.original_debt_amount) || 0);
+                  const rem = Math.max(0, Number(activeDebtPlan.remaining_debt_amount) || 0);
+                  const paidPct = orig > 0 ? Math.min(100, Math.round(((orig - rem) / orig) * 100)) : 0;
+                  return (
+                    <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2">
+                      <div className="flex justify-between items-center">
+                        <span className="font-bold text-amber-950 text-sm">แผนผ่อนชำระที่ใช้งานอยู่</span>
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                          กำลังผ่อน (Active)
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-[11px]">
+                        <div className="bg-white rounded-lg p-2 border border-amber-200">
+                          <div className="text-slate-500">หนี้ตั้งต้น / Original</div>
+                          <div className="font-mono font-bold text-slate-900">{orig.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.</div>
+                        </div>
+                        <div className="bg-white rounded-lg p-2 border border-amber-200">
+                          <div className="text-slate-500">คงเหลือ / Remaining</div>
+                          <div className="font-mono font-extrabold text-rose-700 text-sm">{rem.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.</div>
+                        </div>
+                        <div className="bg-white rounded-lg p-2 border border-amber-200">
+                          <div className="text-slate-500">เป้าหมายต่อเดือน</div>
+                          <div className="font-mono font-bold text-blue-700">{(Number(activeDebtPlan.monthly_target_amount) || 0).toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ./ด.</div>
+                        </div>
+                        <div className="bg-white rounded-lg p-2 border border-amber-200">
+                          <div className="text-slate-500">เริ่มรอบบิล / ลดให้</div>
+                          <div className="font-mono font-bold text-slate-800">
+                            {activeDebtPlan.start_period}
+                            {Number(activeDebtPlan.waived_amount) > 0 ? ` (-${Number(activeDebtPlan.waived_amount).toLocaleString()} บ.)` : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-[10.5px] text-amber-900 mb-0.5">
+                          <span>ความคืบหน้าการชำระ</span>
+                          <span className="font-mono font-bold">{paidPct}%</span>
+                        </div>
+                        <div className="w-full h-2 bg-amber-200 rounded-full overflow-hidden">
+                          <div className="h-full bg-emerald-600 transition-all" style={{ width: `${paidPct}%` }} />
+                        </div>
+                      </div>
+                      {activeDebtPlan.approved_by_note && (
+                        <div className="text-[10.5px] text-amber-900 bg-white/70 rounded p-1.5 border border-amber-200">
+                          <b>บันทึกภายใน (ไม่แสดงบนบิล):</b> {activeDebtPlan.approved_by_note}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Edit Monthly Target & Internal Note */}
+                <div className="border rounded-xl p-3 bg-slate-50 space-y-2">
+                  <div className="font-bold text-slate-800">แก้ไขยอดจ่ายรวมต่อเดือน / หมายเหตุภายใน</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min="1"
+                      step="any"
+                      value={editTargetStr}
+                      onChange={(e) => setEditTargetStr(e.target.value)}
+                      placeholder="ยอดจ่ายรวมต่อเดือน"
+                      className="border rounded-lg p-1.5 bg-white font-mono font-bold"
+                    />
+                    <input
+                      type="text"
+                      value={editNoteStr}
+                      onChange={(e) => setEditNoteStr(e.target.value)}
+                      placeholder="หมายเหตุภายใน (ไม่แสดงบนบิล)"
+                      className="border rounded-lg p-1.5 bg-white"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={handleUpdateDebtPlanSettings}
+                    className="w-full py-1.5 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-lg text-[11px]"
+                  >
+                    💾 บันทึกการแก้ไขเงื่อนไข
+                  </button>
+                </div>
+
+                {/* Extra Payment */}
+                <div className="border border-emerald-200 rounded-xl p-3 bg-emerald-50/50 space-y-2">
+                  <div className="font-bold text-emerald-900">รับชำระโปะยอดค้างเพิ่ม (นอกรอบบิล)</div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min="1"
+                      step="any"
+                      value={extraPayAmountStr}
+                      onChange={(e) => setExtraPayAmountStr(e.target.value)}
+                      placeholder="จำนวนเงิน (บาท)"
+                      className="border rounded-lg p-1.5 bg-white font-mono font-bold text-emerald-700"
+                    />
+                    <select
+                      value={extraPayMethod}
+                      onChange={(e) => setExtraPayMethod(e.target.value as 'โอนเงิน' | 'เงินสด')}
+                      className="border rounded-lg p-1.5 bg-white font-bold"
+                    >
+                      <option value="โอนเงิน">🏦 โอนเงิน</option>
+                      <option value="เงินสด">💵 เงินสด</option>
+                    </select>
+                  </div>
+                  <input
+                    type="text"
+                    value={extraPayNote}
+                    onChange={(e) => setExtraPayNote(e.target.value)}
+                    placeholder="หมายเหตุ (ไม่บังคับ)"
+                    className="w-full border rounded-lg p-1.5 bg-white"
+                  />
+                  <label className="flex items-center gap-2 text-[10.5px] text-emerald-900">
+                    <input
+                      type="checkbox"
+                      checked={extraPayRecordTx}
+                      onChange={(e) => setExtraPayRecordTx(e.target.checked)}
+                      className="w-3.5 h-3.5 rounded"
+                    />
+                    บันทึกรายรับเข้าบัญชีตึก (transactions) พร้อมกัน
+                  </label>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={handleExtraDebtPayment}
+                    className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px]"
+                  >
+                    ＋ บันทึกชำระโปะยอดค้างเพิ่ม
+                  </button>
+                </div>
+
+                {/* Manual Balance Adjustment */}
+                <div className="border rounded-xl p-3 bg-white space-y-2">
+                  <div className="font-bold text-slate-800">ปรับแก้ยอดหนี้คงเหลือ (Audit-Safe)</div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={debtAdjustNewBalStr}
+                      onChange={(e) => setDebtAdjustNewBalStr(e.target.value)}
+                      placeholder="ยอดคงเหลือใหม่"
+                      className="border rounded-lg p-1.5 bg-white font-mono"
+                    />
+                    <input
+                      type="text"
+                      value={debtAdjustReason}
+                      onChange={(e) => setDebtAdjustReason(e.target.value)}
+                      placeholder="เหตุผล *"
+                      className="border rounded-lg p-1.5 bg-white"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={handleAdjustDebtBalance}
+                    className="w-full py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[11px]"
+                  >
+                    ✏️ ปรับยอดหนี้คงเหลือ
+                  </button>
+                </div>
+
+                {/* Close / Default Plan */}
+                <div className="border border-rose-200 rounded-xl p-3 bg-rose-50/60 space-y-2">
+                  <label className="flex items-center gap-2 text-[10.5px] text-rose-900">
+                    <input
+                      type="checkbox"
+                      checked={revertOnClose}
+                      onChange={(e) => setRevertOnClose(e.target.checked)}
+                      className="w-3.5 h-3.5 rounded"
+                    />
+                    โอนยอดหนี้คงเหลือกลับไปเป็นค้างยกมา (outstanding_balance) เมื่อปิด/ยกเลิกแผน
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => handleCloseDebtPlan('cancelled')}
+                      className="py-1.5 bg-slate-600 hover:bg-slate-700 text-white font-bold rounded-lg text-[11px]"
+                    >
+                      ยกเลิกแผน
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => handleCloseDebtPlan('defaulted')}
+                      className="py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-[11px]"
+                    >
+                      ปิดแผน (ผิดนัดชำระ)
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Debt Plan Ledger History */}
+            <div>
+              <h4 className="font-bold text-slate-800 mb-2">ประวัติการเคลื่อนไหวหนี้ค้าง</h4>
+              {debtLedger.length === 0 ? (
+                <p className="text-slate-400 text-center py-4 bg-slate-50 rounded-lg">ยังไม่มีประวัติการเคลื่อนไหว</p>
+              ) : (
+                <div className="border rounded-lg overflow-hidden max-h-48 overflow-y-auto">
+                  <table className="w-full text-[11px]">
+                    <thead className="bg-slate-100 text-slate-600 sticky top-0">
+                      <tr>
+                        <th className="py-1 px-2 text-left">วันที่</th>
+                        <th className="py-1 px-2 text-left">รายการ</th>
+                        <th className="py-1 px-2 text-right">จำนวน</th>
+                        <th className="py-1 px-2 text-right">คงเหลือ</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {debtLedger.map((dl) => (
+                        <tr key={dl.id} className="hover:bg-slate-50">
+                          <td className="py-1 px-2 text-slate-500 whitespace-nowrap">
+                            {new Date(dl.created_at).toLocaleDateString('th-TH')}
+                          </td>
+                          <td className="py-1 px-2 text-slate-800">
+                            {dl.note || dl.entry_type}
+                            {dl.ref_period && (
+                              <span className="ml-1 text-[9.5px] text-slate-500 font-mono">[{dl.ref_period}]</span>
+                            )}
+                          </td>
+                          <td
+                            className={`py-1 px-2 text-right font-mono font-medium whitespace-nowrap ${
+                              dl.amount < 0 ? 'text-emerald-600' : dl.amount > 0 ? 'text-rose-600' : 'text-slate-500'
+                            }`}
+                          >
+                            {dl.amount > 0 ? `+${dl.amount.toLocaleString()}` : dl.amount.toLocaleString()}
+                          </td>
+                          <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                            {Number(dl.balance_after).toLocaleString()}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Tab 4: Status / Problem Room */}
         {activeTab === 'status' && (
           <div className="p-4 space-y-4 overflow-y-auto flex-1 text-xs">
             <div>
@@ -1871,8 +2911,9 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                     className="w-full border rounded-lg p-1.5 bg-white font-bold"
                   >
                     <option value="common_fee_prepaid">🏠 ค่าส่วนกลางล่วงหน้า</option>
+                    <option value="owner_advance">🔧 เงินสำรองจ่าย</option>
                     <option value="prepaid">💵 เงินฝากเพื่อจ่ายบิล</option>
-                    <option value="contribution">💰 สมทบทุนซ่อมบำรุง</option>
+                    <option value="contribution">💰 เงินระดมทุนซ่อมบำรุง</option>
                   </select>
                 </div>
                 <div>
@@ -2143,8 +3184,10 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                     <span className="font-bold">
                       {advanceReceipt.walletType === 'common_fee_prepaid'
                         ? 'ค่าส่วนกลางล่วงหน้า'
+                        : advanceReceipt.walletType === 'owner_advance'
+                        ? 'เงินสำรองจ่าย'
                         : advanceReceipt.walletType === 'contribution'
-                        ? 'สมทบทุนซ่อมบำรุง'
+                        ? 'เงินระดมทุนซ่อมบำรุง'
                         : 'เงินฝากเพื่อจ่ายบิล'}
                     </span>
                   </div>

@@ -13,7 +13,8 @@ import {
   PriorUnpaidSummary,
   getLogPaymentSummary,
 } from '@/utils/billing';
-import { BillCalculationResult } from '@/types/condo';
+import { BillCalculationResult, DebtRestructurePlan, Room } from '@/types/condo';
+import { hydrateRoomsWithDebtPlans } from '@/utils/debtPlan';
 import {
   parseConfigToBubbles,
   buildLineMessagesFromBubbles,
@@ -340,10 +341,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'กรุณาเลือกห้องที่ต้องการส่ง LINE อย่างน้อย 1 ห้อง' }, { status: 400 });
     }
 
-    const { data: roomsData } = await supabase
-      .from('rooms')
-      .select('*')
-      .in('room_no', roomNos);
+    const [{ data: rawRoomsData }, { data: activePlansData }] = await Promise.all([
+      supabase
+        .from('rooms')
+        .select('*')
+        .in('room_no', roomNos),
+      supabase
+        .from('debt_restructure_plans')
+        .select('*')
+        .eq('status', 'active')
+        .in('room_no', roomNos),
+    ]);
+    const roomsData = hydrateRoomsWithDebtPlans(
+      (rawRoomsData || []) as Room[],
+      (activePlansData || []) as DebtRestructurePlan[]
+    );
 
     const { data: logsData } = await supabase
       .from('meter_logs')
@@ -428,13 +440,27 @@ export async function POST(req: NextRequest) {
           extraLines.push(`• เบี้ยปรับล่าช้า / Late Fee: +${bill.late_fee.toLocaleString()} บ. (THB)`);
         }
         if (bill.contribution_deducted > 0) {
-          extraLines.push(`• หักเครดิตสมทบทุน / Fund Credit: -${bill.contribution_deducted.toLocaleString()} บ. (THB)`);
+          extraLines.push(`• หักเงินระดมทุน / Fundraising Credit: -${bill.contribution_deducted.toLocaleString()} บ. (THB)`);
         }
         if (bill.common_fee_prepaid_deducted > 0) {
           extraLines.push(`• หักค่าส่วนกลางล่วงหน้า / Common Fee Prepaid: -${bill.common_fee_prepaid_deducted.toLocaleString()} บ. (THB)`);
         }
+        if (bill.owner_advance_deducted > 0) {
+          extraLines.push(`• หักเงินสำรองจ่าย / Owner Advance Credit: -${bill.owner_advance_deducted.toLocaleString()} บ. (THB)`);
+        }
         if (bill.prepaid_deducted > 0) {
           extraLines.push(`• หักเงินฝากจ่ายบิล / Bill Deposit: -${bill.prepaid_deducted.toLocaleString()} บ. (THB)`);
+        }
+        if (bill.debt_installment_due > 0) {
+          extraLines.push(
+            `• รวมยอดบิลปกติ / Regular Bill Subtotal: ${bill.regular_bill_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ. (THB)`
+          );
+          extraLines.push(
+            `• ชำระหักยอดค้าง / Debt Deduction: +${bill.debt_installment_due.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ. (THB)`
+          );
+          extraLines.push(
+            `  ยอดค้างคงเหลือ / Remaining Debt: ยกมา/Prev ${bill.debt_balance_before.toLocaleString('th-TH', { minimumFractionDigits: 2 })} | หักรอบนี้/Deducted -${bill.debt_installment_due.toLocaleString('th-TH', { minimumFractionDigits: 2 })} | คงเหลือ/Balance ${bill.debt_balance_after.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.`
+          );
         }
         if (bill.outstanding_balance > 0) {
           extraLines.push(`• ยอดค้างชำระยกมา / Arrears: +${bill.outstanding_balance.toLocaleString()} บ. (THB)`);
@@ -643,7 +669,12 @@ export async function POST(req: NextRequest) {
                 special_items_note: bill.special_items_note || null,
                 contribution_deducted: bill.contribution_deducted,
                 common_fee_prepaid_deducted: bill.common_fee_prepaid_deducted,
+                owner_advance_deducted: bill.owner_advance_deducted,
                 prepaid_deducted: bill.prepaid_deducted,
+                debt_plan_id: bill.debt_plan_id || null,
+                debt_installment_due: bill.debt_installment_due,
+                debt_balance_before: bill.debt_plan_id ? bill.debt_balance_before : null,
+                debt_balance_after: bill.debt_plan_id ? bill.debt_balance_after : null,
                 total_amount: bill.total_amount,
                 line_push_status: `ส่งแล้ว (${nowTime} น.)`,
                 followup_status: mode === 'custom' ? 'line_notified' : (log?.followup_status || 'none'),

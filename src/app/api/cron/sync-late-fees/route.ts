@@ -1,5 +1,5 @@
 // Auto Late-Fee Sync Endpoint (called daily at 09:00 Asia/Bangkok via Vercel Cron or manually by Admin)
-// Version 2.30 - Syncs automatic late fees (50 THB/day single, 100 THB/day paired + 2% compound) for normal unpaid rooms
+// Version 2.38 - Hydrate active debt restructure plans so 2% rollover interest excludes negotiated debt
 
 import { NextRequest, NextResponse, connection } from 'next/server';
 import { cookies } from 'next/headers';
@@ -9,17 +9,20 @@ import {
   isNormalRoomStatus,
   isLateFeeManuallyLocked,
 } from '@/utils/billing';
-import { Room, MeterLog } from '@/types/condo';
+import { hydrateRoomsWithDebtPlans } from '@/utils/debtPlan';
+import { Room, MeterLog, DebtRestructurePlan } from '@/types/condo';
 
 async function runSync() {
   const cookieStore = await cookies();
   const supabase = createClient(cookieStore);
 
-  const [{ data: configRows }, { data: roomsData }, { data: unpaidLogsData }] = await Promise.all([
-    supabase.from('condo_config').select('key, value'),
-    supabase.from('rooms').select('*').neq('status', 'รวมห้องคู่'),
-    supabase.from('meter_logs').select('*').eq('is_paid', false),
-  ]);
+  const [{ data: configRows }, { data: roomsData }, { data: unpaidLogsData }, { data: activePlansData }] =
+    await Promise.all([
+      supabase.from('condo_config').select('key, value'),
+      supabase.from('rooms').select('*').neq('status', 'รวมห้องคู่'),
+      supabase.from('meter_logs').select('*').eq('is_paid', false),
+      supabase.from('debt_restructure_plans').select('*').eq('status', 'active'),
+    ]);
 
   const config: Record<string, string> = {};
   if (configRows) {
@@ -29,8 +32,12 @@ async function runSync() {
   }
 
   const currentPeriod = config.CURRENT_BILLING_PERIOD || '2026-11';
+  const hydratedRooms = hydrateRoomsWithDebtPlans(
+    (roomsData || []) as Room[],
+    (activePlansData || []) as DebtRestructurePlan[]
+  );
   const roomMap: Record<string, Room> = {};
-  ((roomsData || []) as Room[]).forEach((r) => {
+  hydratedRooms.forEach((r) => {
     roomMap[r.room_no] = r;
   });
 

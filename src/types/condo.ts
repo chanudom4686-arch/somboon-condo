@@ -1,11 +1,41 @@
 // Types for Condo 674 Management System
-// Version 2.35 - Add 'adjustment' entry_type to WalletLedgerItem
+// Version 2.38 - Add 4-pocket wallet (owner_advance + deduct mode) and Debt Restructure Plan types
 
 export type RoomType = 'ห้องเล็ก' | 'ห้องใหญ่' | 'ห้องคู่ (600)' | 'ห้องคู่ (1000)' | 'ห้องคู่ (800)' | 'small' | 'large';
 export type RoomStatus = 'ปกติ' | 'ติดต่อไม่ได้' | 'ธนาคารยึด' | 'รอขาย' | 'normal' | 'uncontactable' | 'bank_seized' | 'pending_sale';
 export type PrimaryPayer = 'เจ้าของ' | 'ผู้เช่า' | 'ทั้งคู่' | 'owner' | 'tenant' | 'both';
 export type Language = 'ไทย' | 'อังกฤษ' | 'TH' | 'EN';
 export type FollowupStatus = 'none' | 'line_notified' | 'phone_called' | 'overdue' | 'unclear_slip';
+export type OwnerAdvanceDeductMode = 'full_bill' | 'common_fee_only';
+export type DebtPlanStatus = 'active' | 'completed' | 'defaulted' | 'cancelled';
+
+export interface DebtRestructurePlan {
+  id: string;
+  room_no: string;
+  status: DebtPlanStatus | string;
+  monthly_target_amount: number;
+  original_debt_amount: number;
+  waived_amount: number;
+  remaining_debt_amount: number;
+  start_period: string;
+  approved_date?: string | null;
+  approved_by_note?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface DebtPlanLedgerItem {
+  id: string;
+  plan_id: string;
+  room_no: string;
+  ref_period?: string | null;
+  entry_type: 'plan_created' | 'installment_paid' | 'extra_payment' | 'refund_cancel' | 'adjustment' | 'default_revert';
+  amount: number;
+  balance_after: number;
+  note?: string | null;
+  created_by?: string | null;
+  created_at: string;
+}
 
 export interface Room {
   room_no: string; // e.g. "001" to "195", or paired "064-065", "144-145", "164-165", "186-187"
@@ -20,10 +50,13 @@ export interface Room {
   line_user_id: string;
   common_fee_paid_until: string;
   common_fee_prepaid_credit?: number;
+  owner_advance_credit?: number;
+  owner_advance_deduct_mode?: OwnerAdvanceDeductMode | string;
   prepaid_credit: number;
   contribution_credit: number;
   latest_meter: number;
   outstanding_balance?: number;
+  active_debt_plan?: DebtRestructurePlan | null; // Hydrated in-memory only; never send to rooms.update()
   note: string;
   created_at?: string;
   updated_at?: string;
@@ -44,8 +77,15 @@ export interface MeterLog {
   special_items_note?: string | null;
   contribution_deducted: number;
   common_fee_prepaid_deducted?: number;
+  owner_advance_deducted?: number;
   prepaid_deducted: number;
   wallet_deduction_committed?: boolean;
+  debt_plan_id?: string | null;
+  debt_installment_due?: number;
+  debt_installment_paid?: number;
+  debt_balance_before?: number | null;
+  debt_balance_after?: number | null;
+  debt_deduction_committed?: boolean;
   total_amount: number;
   paid_amount?: number;
   is_paid: boolean;
@@ -80,7 +120,7 @@ export interface LineAutoReplyRule {
 export interface WalletLedgerItem {
   id: string;
   room_no: string;
-  wallet_type: 'contribution' | 'common_fee_prepaid' | 'prepaid';
+  wallet_type: 'contribution' | 'common_fee_prepaid' | 'owner_advance' | 'prepaid';
   entry_type: 'credit_in' | 'deduction' | 'refund' | 'transfer' | 'forfeit_on_sale' | 'adjustment';
   amount: number;
   balance_after: number;
@@ -150,9 +190,18 @@ export interface BillCalculationResult {
   common_fee_prepaid_before: number;
   common_fee_prepaid_deducted: number;
   common_fee_prepaid_after: number;
+  owner_advance_before: number;
+  owner_advance_deducted: number;
+  owner_advance_after: number;
+  owner_advance_deduct_mode: OwnerAdvanceDeductMode;
   prepaid_before: number;
   prepaid_deducted: number;
   prepaid_after: number;
+  regular_bill_amount: number;
+  debt_plan_id?: string | null;
+  debt_installment_due: number;
+  debt_balance_before: number;
+  debt_balance_after: number;
   outstanding_balance: number;
   total_amount: number;
   invoice_no: string;

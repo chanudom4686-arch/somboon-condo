@@ -839,7 +839,7 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
               <div className={`rounded-xl p-4 space-y-1.5 print-avoid-break ${t.fundBox}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-extrabold text-base">
-                    🔨 กองทุนสมทบซ่อมบำรุงอาคารและสาธารณูปโภค
+                    🔨 กองทุนเงินระดมทุนซ่อมบำรุงอาคารและสาธารณูปโภค
                   </span>
                   <span className="font-mono font-extrabold text-base">
                     ยอดเครดิตสะสมรวม: {totalFundCredit.toLocaleString('th-TH')} บาท
@@ -1077,7 +1077,7 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
                   {formatMoney(netSurplus)} บ.
                 </div>
                 <div className="text-xs text-neutral-700 mt-1">
-                  {netSurplus >= 0 ? 'ดุลการเงินเป็นบวก' : 'รายจ่ายเกินรายรับ'} • เครดิตกองทุนสมทบคงเหลือ {totalFundCredit.toLocaleString('th-TH')} บ.
+                  {netSurplus >= 0 ? 'ดุลการเงินเป็นบวก' : 'รายจ่ายเกินรายรับ'} • เครดิตเงินระดมทุนคงเหลือ {totalFundCredit.toLocaleString('th-TH')} บ.
                 </div>
               </div>
             </div>
@@ -1242,13 +1242,13 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
 
               <div className={`rounded-xl p-4 ${t.cardRate}`}>
                 <div className="text-sm font-bold text-neutral-800">
-                  🔨 กองทุนสมทบซ่อมบำรุงคงเหลือ
+                  🔨 กองทุนเงินระดมทุนซ่อมบำรุงคงเหลือ
                 </div>
                 <div className="kpi-num text-2xl font-extrabold font-mono mt-1 text-black">
                   {totalFundCredit.toLocaleString('th-TH')} บ.
                 </div>
                 <div className="text-xs text-neutral-700 mt-1">
-                  เครดิตสมทบสะสมทั้งหมด {rooms.length} ห้องชุด
+                  เครดิตเงินระดมทุนสะสมทั้งหมด {rooms.length} ห้องชุด
                 </div>
               </div>
             </div>
@@ -1427,7 +1427,7 @@ export const MonthlyReportPrintModal: React.FC<MonthlyReportPrintModalProps> = (
                     <th className="border border-black py-2 px-2.5 text-center">สถานะห้อง</th>
                     <th className="border border-black py-2 px-2.5 text-center">ชำระแล้ว</th>
                     <th className="border border-black py-2 px-2.5 text-center">ค้างชำระ</th>
-                    <th className="border border-black py-2 px-2.5 text-right">เครดิตสมทบคงเหลือ</th>
+                    <th className="border border-black py-2 px-2.5 text-right">เครดิตเงินระดมทุนคงเหลือ</th>
                     <th className="border border-black py-2 px-2.5 text-right">ยอดค้างสุทธิ (บาท)</th>
                   </tr>
                 </thead>

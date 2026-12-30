@@ -1,7 +1,14 @@
 // Billing calculation and formatting utilities
-// Version 2.33 - Add formatBillRoomNo/generateBillInvoiceNo/generateBillReceiptNo & 2-pocket prepaid wallet logic with locked deductions
+// Version 2.38 - 4-pocket wallet waterfall (owner_advance + deduct mode), Debt Restructure Plan & rename เงินระดมทุน
 
-import { Room, MeterLog, CondoConfig, BillCalculationResult } from '../types/condo';
+import {
+  Room,
+  MeterLog,
+  CondoConfig,
+  BillCalculationResult,
+  DebtRestructurePlan,
+  OwnerAdvanceDeductMode,
+} from '../types/condo';
 
 export interface SuggestedLateFeeResult {
   daysLate: number;
@@ -314,10 +321,55 @@ export function calculateBillWithAutoLateFee(
   const lockedCommonFeePrepaid = isDeductionLocked
     ? Number(log?.common_fee_prepaid_deducted) || 0
     : undefined;
-  const lockedPrepaid = isDeductionLocked ? Number(log?.prepaid_deducted) || 0 : undefined;
-  const billOptions = isDeductionLocked
-    ? { explicitCommonFeePrepaidDeducted: lockedCommonFeePrepaid, useLockedDeductions: true }
+  const lockedOwnerAdvance = isDeductionLocked
+    ? Number(log?.owner_advance_deducted) || 0
     : undefined;
+  const lockedPrepaid = isDeductionLocked ? Number(log?.prepaid_deducted) || 0 : undefined;
+
+  const hasLockedDebtSnapshot = Boolean(
+    log &&
+      (log.is_paid || log.debt_deduction_committed) &&
+      (Number(log.debt_installment_due) > 0 || log.debt_plan_id)
+  );
+  const lockedDebtSnapshot = hasLockedDebtSnapshot
+    ? {
+        planId: log?.debt_plan_id || null,
+        installmentDue: Math.max(0, Number(log?.debt_installment_due) || 0),
+        balanceBefore:
+          log?.debt_balance_before !== null && log?.debt_balance_before !== undefined
+            ? Number(log.debt_balance_before) || 0
+            : 0,
+        balanceAfter:
+          log?.debt_balance_after !== null && log?.debt_balance_after !== undefined
+            ? Number(log.debt_balance_after) || 0
+            : 0,
+      }
+    : null;
+
+  const activeDebtPlan = room.active_debt_plan || null;
+
+  const baseBillOptions: CalculateBillOptions = {
+    ...(isDeductionLocked
+      ? {
+          explicitCommonFeePrepaidDeducted: lockedCommonFeePrepaid,
+          explicitOwnerAdvanceDeducted: lockedOwnerAdvance,
+          useLockedDeductions: true,
+        }
+      : {}),
+    skipDebtInstallment: true,
+  };
+
+  const finalBillOptions: CalculateBillOptions = {
+    ...(isDeductionLocked
+      ? {
+          explicitCommonFeePrepaidDeducted: lockedCommonFeePrepaid,
+          explicitOwnerAdvanceDeducted: lockedOwnerAdvance,
+          useLockedDeductions: true,
+        }
+      : {}),
+    debtPlan: activeDebtPlan,
+    lockedDebtSnapshot,
+  };
 
   const includeRoomOutstanding = options?.includeRoomOutstanding !== false;
   const outstanding =
@@ -339,10 +391,11 @@ export function calculateBillWithAutoLateFee(
     0,
     contribDeduct,
     lockedPrepaid,
-    billOptions
+    baseBillOptions
   );
 
-  const baseAmountExcludingOutstanding = Math.max(0, baseBill.total_amount - baseBill.outstanding_balance);
+  // CRITICAL: 2% compound rollover interest principal strictly uses regular bill only (never negotiated debt)
+  const baseAmountExcludingOutstanding = baseBill.regular_bill_amount;
   const roomForLateFee = includeRoomOutstanding ? room : { ...room, outstanding_balance: 0 };
 
   const lateFeeInfo = resolveEffectiveLateFee(
@@ -366,7 +419,7 @@ export function calculateBillWithAutoLateFee(
     lateFeeInfo.lateFee,
     contribDeduct,
     lockedPrepaid,
-    billOptions
+    finalBillOptions
   );
 
   return { bill, lateFeeInfo };
@@ -495,7 +548,20 @@ export function getCommonFeeForRoom(room: Room, config: Partial<CondoConfig>): n
 
 export interface CalculateBillOptions {
   explicitCommonFeePrepaidDeducted?: number;
+  explicitOwnerAdvanceDeducted?: number;
   useLockedDeductions?: boolean;
+  debtPlan?: DebtRestructurePlan | null;
+  lockedDebtSnapshot?: {
+    planId?: string | null;
+    installmentDue: number;
+    balanceBefore: number;
+    balanceAfter: number;
+  } | null;
+  skipDebtInstallment?: boolean;
+}
+
+export function normalizeOwnerAdvanceDeductMode(raw?: string | null): OwnerAdvanceDeductMode {
+  return raw === 'common_fee_only' ? 'common_fee_only' : 'full_bill';
 }
 
 export function calculateBill(
@@ -529,31 +595,39 @@ export function calculateBill(
 
   const contributionBefore = Number(room.contribution_credit) || 0;
   const commonFeePrepaidBefore = Number(room.common_fee_prepaid_credit) || 0;
+  const ownerAdvanceBefore = Number(room.owner_advance_credit) || 0;
+  const ownerAdvanceDeductMode = normalizeOwnerAdvanceDeductMode(room.owner_advance_deduct_mode);
   const prepaidBefore = Number(room.prepaid_credit) || 0;
 
   let contributionDeducted = 0;
   let commonFeePrepaidDeducted = 0;
+  let ownerAdvanceDeducted = 0;
   let prepaidDeducted = 0;
   let contributionAfter = contributionBefore;
   let commonFeePrepaidAfter = commonFeePrepaidBefore;
+  let ownerAdvanceAfter = ownerAdvanceBefore;
   let prepaidAfter = prepaidBefore;
-  let subtotal = 0;
+  let regularBillAmount = 0;
 
   if (options?.useLockedDeductions) {
-    // Locked deductions on paid/committed bills: never re-clamp against current room balances
+    // Locked deductions on paid/committed bills: never re-clamp against current room balances or deduct mode
     contributionDeducted = Math.max(0, Number(explicitContributionDeducted) || 0);
     commonFeePrepaidDeducted = Math.max(0, Number(options.explicitCommonFeePrepaidDeducted) || 0);
+    ownerAdvanceDeducted = Math.max(0, Number(options.explicitOwnerAdvanceDeducted) || 0);
     prepaidDeducted = Math.max(0, Number(explicitPrepaidDeducted) || 0);
 
-    const netCommonFee = Math.max(0, commonFee - contributionDeducted - commonFeePrepaidDeducted);
-    subtotal = Math.max(0, waterAmount + wastewaterAmount + netCommonFee + specialItems + lateFee);
+    const grossRegular = waterAmount + wastewaterAmount + commonFee + specialItems + lateFee;
+    const totalWalletDed =
+      contributionDeducted + commonFeePrepaidDeducted + ownerAdvanceDeducted + prepaidDeducted;
+    regularBillAmount = Math.max(0, Number((grossRegular - totalWalletDed).toFixed(2)));
 
     // Current room balances already reflect post-deduction state
     contributionAfter = contributionBefore;
     commonFeePrepaidAfter = commonFeePrepaidBefore;
+    ownerAdvanceAfter = ownerAdvanceBefore;
     prepaidAfter = prepaidBefore;
   } else {
-    // 1. Contribution credit deduction (Only deducts from common fee! Defaults to 0 pending condo agreement)
+    // 1. Fundraising credit deduction (Only deducts from common fee! Defaults to 0 pending condo agreement)
     if (explicitContributionDeducted !== undefined && !Number.isNaN(Number(explicitContributionDeducted))) {
       contributionDeducted = Math.min(commonFee, Math.min(contributionBefore, Math.max(0, Number(explicitContributionDeducted))));
     } else {
@@ -561,7 +635,7 @@ export function calculateBill(
     }
     const netCommonAfterContrib = Math.max(0, commonFee - contributionDeducted);
 
-    // 2. Common fee prepaid wallet deduction (STRICTLY common fee only — never touches water/wastewater/extras/late fee)
+    // 2. Common fee prepaid wallet deduction (STRICTLY common fee only)
     if (
       options?.explicitCommonFeePrepaidDeducted !== undefined &&
       !Number.isNaN(Number(options.explicitCommonFeePrepaidDeducted))
@@ -573,24 +647,89 @@ export function calculateBill(
     } else {
       commonFeePrepaidDeducted = Math.min(netCommonAfterContrib, Math.max(0, commonFeePrepaidBefore));
     }
-    const netCommonFee = Math.max(0, netCommonAfterContrib - commonFeePrepaidDeducted);
+    let netCommonFee = Math.max(0, netCommonAfterContrib - commonFeePrepaidDeducted);
 
-    // 3. Subtotal before bill deposit wallet
-    subtotal = Math.max(0, waterAmount + wastewaterAmount + netCommonFee + specialItems + lateFee);
+    // 3. Owner advance credit deduction (per-room mode: 'common_fee_only' or 'full_bill')
+    let subtotalBeforePrepaid = 0;
+    if (ownerAdvanceDeductMode === 'common_fee_only') {
+      if (
+        options?.explicitOwnerAdvanceDeducted !== undefined &&
+        !Number.isNaN(Number(options.explicitOwnerAdvanceDeducted))
+      ) {
+        ownerAdvanceDeducted = Math.min(
+          netCommonFee,
+          Math.min(ownerAdvanceBefore, Math.max(0, Number(options.explicitOwnerAdvanceDeducted)))
+        );
+      } else {
+        ownerAdvanceDeducted = Math.min(netCommonFee, Math.max(0, ownerAdvanceBefore));
+      }
+      netCommonFee = Math.max(0, netCommonFee - ownerAdvanceDeducted);
+      subtotalBeforePrepaid = Math.max(0, waterAmount + wastewaterAmount + netCommonFee + specialItems + lateFee);
+    } else {
+      const subtotalBeforeOwnerAdv = Math.max(0, waterAmount + wastewaterAmount + netCommonFee + specialItems + lateFee);
+      if (
+        options?.explicitOwnerAdvanceDeducted !== undefined &&
+        !Number.isNaN(Number(options.explicitOwnerAdvanceDeducted))
+      ) {
+        ownerAdvanceDeducted = Math.min(
+          subtotalBeforeOwnerAdv,
+          Math.min(ownerAdvanceBefore, Math.max(0, Number(options.explicitOwnerAdvanceDeducted)))
+        );
+      } else {
+        ownerAdvanceDeducted = Math.min(subtotalBeforeOwnerAdv, Math.max(0, ownerAdvanceBefore));
+      }
+      subtotalBeforePrepaid = Math.max(0, subtotalBeforeOwnerAdv - ownerAdvanceDeducted);
+    }
 
-    // 4. General bill deposit wallet deduction (covers FULL remaining bill: water + wastewater + net common fee + extras + late fee)
+    // 4. General bill deposit wallet deduction (covers FULL remaining bill)
     prepaidDeducted =
       explicitPrepaidDeducted !== undefined && !Number.isNaN(Number(explicitPrepaidDeducted))
-        ? Math.min(subtotal, Math.min(prepaidBefore, Math.max(0, Number(explicitPrepaidDeducted))))
-        : Math.min(subtotal, Math.max(0, prepaidBefore));
+        ? Math.min(subtotalBeforePrepaid, Math.min(prepaidBefore, Math.max(0, Number(explicitPrepaidDeducted))))
+        : Math.min(subtotalBeforePrepaid, Math.max(0, prepaidBefore));
 
-    contributionAfter = contributionBefore - contributionDeducted;
-    commonFeePrepaidAfter = commonFeePrepaidBefore - commonFeePrepaidDeducted;
-    prepaidAfter = prepaidBefore - prepaidDeducted;
+    regularBillAmount = Math.max(0, Number((subtotalBeforePrepaid - prepaidDeducted).toFixed(2)));
+
+    contributionAfter = Number((contributionBefore - contributionDeducted).toFixed(2));
+    commonFeePrepaidAfter = Number((commonFeePrepaidBefore - commonFeePrepaidDeducted).toFixed(2));
+    ownerAdvanceAfter = Number((ownerAdvanceBefore - ownerAdvanceDeducted).toFixed(2));
+    prepaidAfter = Number((prepaidBefore - prepaidDeducted).toFixed(2));
   }
 
-  // 5. Total Amount Due
-  const totalAmount = Math.max(0, subtotal - prepaidDeducted + outstandingBalance);
+  // 5. Debt Restructure Plan Installment (Single Mode: Fixed Monthly Total Cap)
+  let debtPlanId: string | null = null;
+  let debtInstallmentDue = 0;
+  let debtBalanceBefore = 0;
+  let debtBalanceAfter = 0;
+
+  if (!options?.skipDebtInstallment) {
+    if (options?.lockedDebtSnapshot) {
+      debtPlanId = options.lockedDebtSnapshot.planId || null;
+      debtInstallmentDue = Math.max(0, Number(options.lockedDebtSnapshot.installmentDue) || 0);
+      debtBalanceBefore = Math.max(0, Number(options.lockedDebtSnapshot.balanceBefore) || 0);
+      debtBalanceAfter = Math.max(0, Number(options.lockedDebtSnapshot.balanceAfter) || 0);
+    } else {
+      const plan = options?.debtPlan !== undefined ? options.debtPlan : room.active_debt_plan || null;
+      const planRemaining = plan ? Math.max(0, Number(plan.remaining_debt_amount) || 0) : 0;
+      const planTarget = plan ? Math.max(0, Number(plan.monthly_target_amount) || 0) : 0;
+      const isPeriodEligible = Boolean(plan?.start_period && period >= plan.start_period);
+
+      if (plan && plan.status === 'active' && planRemaining > 0 && planTarget > 0 && isPeriodEligible) {
+        debtPlanId = plan.id;
+        debtBalanceBefore = planRemaining;
+        // Late fee does NOT shrink the debt installment
+        const regularBillBeforeLateFee = Math.max(0, Number((regularBillAmount - lateFee).toFixed(2)));
+        const rawInstallment = Math.max(0, Number((planTarget - regularBillBeforeLateFee).toFixed(2)));
+        debtInstallmentDue = Math.min(planRemaining, rawInstallment);
+        debtBalanceAfter = Math.max(0, Number((planRemaining - debtInstallmentDue).toFixed(2)));
+      }
+    }
+  }
+
+  // 6. Total Amount Due
+  const totalAmount = Math.max(
+    0,
+    Number((regularBillAmount + debtInstallmentDue + outstandingBalance).toFixed(2))
+  );
 
   // Due date (e.g. 5th of month)
   const dueDay = Number(config.BILL_DUE_DAY) || 5;
@@ -633,9 +772,18 @@ export function calculateBill(
     common_fee_prepaid_before: commonFeePrepaidBefore,
     common_fee_prepaid_deducted: commonFeePrepaidDeducted,
     common_fee_prepaid_after: commonFeePrepaidAfter,
+    owner_advance_before: ownerAdvanceBefore,
+    owner_advance_deducted: ownerAdvanceDeducted,
+    owner_advance_after: ownerAdvanceAfter,
+    owner_advance_deduct_mode: ownerAdvanceDeductMode,
     prepaid_before: prepaidBefore,
     prepaid_deducted: prepaidDeducted,
     prepaid_after: prepaidAfter,
+    regular_bill_amount: regularBillAmount,
+    debt_plan_id: debtPlanId,
+    debt_installment_due: debtInstallmentDue,
+    debt_balance_before: debtBalanceBefore,
+    debt_balance_after: debtBalanceAfter,
     outstanding_balance: outstandingBalance,
     total_amount: totalAmount,
     invoice_no: generateInvoiceNo(room.room_no, period),
@@ -838,7 +986,10 @@ export function formatConsolidatedBillText(
     totalLateFee += bill.late_fee;
     totalOutstanding += bill.outstanding_balance + priorUnpaidTotal;
     totalDeductions +=
-      bill.contribution_deducted + bill.common_fee_prepaid_deducted + bill.prepaid_deducted;
+      bill.contribution_deducted +
+      bill.common_fee_prepaid_deducted +
+      bill.owner_advance_deducted +
+      bill.prepaid_deducted;
     if (!commonDueDate && bill.due_date) {
       commonDueDate = bill.due_date;
     }
@@ -862,15 +1013,31 @@ export function formatConsolidatedBillText(
       );
     }
     if (bill.contribution_deducted > 0) {
-      extraLines.push(`• หักเครดิตสมทบทุน / Fund Credit: -${bill.contribution_deducted.toLocaleString()} บ.`);
+      extraLines.push(`• หักเงินระดมทุน / Fundraising Credit: -${bill.contribution_deducted.toLocaleString()} บ.`);
     }
     if (bill.common_fee_prepaid_deducted > 0) {
       extraLines.push(
         `• หักค่าส่วนกลางล่วงหน้า / Common Fee Prepaid: -${bill.common_fee_prepaid_deducted.toLocaleString()} บ.`
       );
     }
+    if (bill.owner_advance_deducted > 0) {
+      extraLines.push(
+        `• หักเงินสำรองจ่าย / Owner Advance Credit: -${bill.owner_advance_deducted.toLocaleString()} บ.`
+      );
+    }
     if (bill.prepaid_deducted > 0) {
       extraLines.push(`• หักเงินฝากจ่ายบิล / Bill Deposit: -${bill.prepaid_deducted.toLocaleString()} บ.`);
+    }
+    if (bill.debt_installment_due > 0) {
+      extraLines.push(
+        `• รวมยอดบิลปกติ / Regular Bill Subtotal: ${bill.regular_bill_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.`
+      );
+      extraLines.push(
+        `• ชำระหักยอดค้าง / Debt Deduction: +${bill.debt_installment_due.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.`
+      );
+      extraLines.push(
+        `  ยอดค้างคงเหลือ / Remaining Debt: ยกมา/Prev ${bill.debt_balance_before.toLocaleString('th-TH', { minimumFractionDigits: 2 })} | หักรอบนี้/Deducted -${bill.debt_installment_due.toLocaleString('th-TH', { minimumFractionDigits: 2 })} | คงเหลือ/Balance ${bill.debt_balance_after.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.`
+      );
     }
 
     roomBlocks.push(

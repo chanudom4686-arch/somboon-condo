@@ -731,7 +731,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                           {bill.contribution_deducted > 0 && (
                             <tr className="border-b border-neutral-300 font-semibold">
                               <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
-                                ★ หักเครดิตสมทบทุน / Fund Credit
+                                ★ หักเงินระดมทุน / Fundraising Credit
                               </td>
                               <td
                                 className={`text-right font-mono whitespace-nowrap ${
@@ -756,6 +756,20 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                               </td>
                             </tr>
                           )}
+                          {bill.owner_advance_deducted > 0 && (
+                            <tr className="border-b border-neutral-300 font-semibold">
+                              <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
+                                ★ หักเงินสำรองจ่าย / Owner Advance Credit
+                              </td>
+                              <td
+                                className={`text-right font-mono whitespace-nowrap ${
+                                  is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'
+                                }`}
+                              >
+                                -{fmtAmt(bill.owner_advance_deducted)}
+                              </td>
+                            </tr>
+                          )}
                           {bill.prepaid_deducted > 0 && (
                             <tr className="border-b border-neutral-300 font-semibold">
                               <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
@@ -769,6 +783,44 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                                 -{fmtAmt(bill.prepaid_deducted)}
                               </td>
                             </tr>
+                          )}
+                          {bill.debt_installment_due > 0 && (
+                            <>
+                              <tr className="border-b border-black font-bold bg-neutral-100">
+                                <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
+                                  รวมยอดบิลปกติ / Regular Bill Subtotal
+                                </td>
+                                <td
+                                  className={`text-right font-mono whitespace-nowrap ${
+                                    is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'
+                                  }`}
+                                >
+                                  {fmtAmt(bill.regular_bill_amount)}
+                                </td>
+                              </tr>
+                              <tr className="bg-neutral-100 border-b border-black">
+                                <td
+                                  colSpan={2}
+                                  className={`font-bold ${
+                                    is2Up ? 'py-1 px-1.5 text-[11.5px]' : 'py-0.5 px-1 text-[9.5px]'
+                                  }`}
+                                >
+                                  ผ่อนชำระยอดค้าง / Debt Installment
+                                </td>
+                              </tr>
+                              <tr className="border-b border-neutral-300 font-semibold">
+                                <td className={is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'}>
+                                  • ชำระหักยอดค้าง / Debt Deduction
+                                </td>
+                                <td
+                                  className={`text-right font-mono whitespace-nowrap ${
+                                    is2Up ? 'py-1 px-1.5' : 'py-0.5 px-0.5'
+                                  }`}
+                                >
+                                  +{fmtAmt(bill.debt_installment_due)}
+                                </td>
+                              </tr>
+                            </>
                           )}
                           {isPartialInvoice && (
                             <tr className="border-b border-neutral-300 font-semibold">
@@ -939,6 +991,23 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                           </span>
                         </div>
                       </div>
+
+                      {bill.debt_installment_due > 0 && (
+                        <div
+                          className={`border border-black bg-neutral-50 text-black rounded mb-1 leading-snug ${
+                            is2Up ? 'px-2.5 py-1.5 text-[10.5px]' : 'px-1.5 py-0.5 text-[8px]'
+                          }`}
+                        >
+                          <div className="font-bold">สรุปยอดค้าง / Debt Balance Summary</div>
+                          <div className="font-mono">
+                            ยกมา / Prev: {fmtAmt(bill.debt_balance_before)} | หัก / Deducted: -{fmtAmt(
+                              isReceipt && log?.debt_installment_paid !== undefined && log?.debt_installment_paid !== null
+                                ? Number(log.debt_installment_paid)
+                                : bill.debt_installment_due
+                            )} | คงเหลือ / Bal: {fmtAmt(bill.debt_balance_after)} บ.
+                          </div>
+                        </div>
+                      )}
 
                       {/* Zone 2: Receipt Box OR Bank Full-Width Top + QR + Concise Proof Note */}
                       {isReceipt ? (

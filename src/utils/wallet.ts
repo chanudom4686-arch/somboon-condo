@@ -1,5 +1,5 @@
-// Wallet Commit & Refund Engine (Idempotent 2-pocket prepaid + contribution deductions)
-// Version 2.33
+// Wallet Commit & Refund Engine (Idempotent 4-pocket deductions: contribution, common_fee_prepaid, owner_advance, prepaid)
+// Version 2.38
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Room } from '@/types/condo';
@@ -9,6 +9,7 @@ export interface CommitBillDeductionsParams {
   period: string;
   contributionDeducted: number;
   commonFeePrepaidDeducted: number;
+  ownerAdvanceDeducted?: number;
   prepaidDeducted: number;
   createdBy?: string;
 }
@@ -19,6 +20,7 @@ export interface WalletActionResult {
   deducted?: {
     contribution: number;
     commonFeePrepaid: number;
+    ownerAdvance: number;
     prepaid: number;
   };
 }
@@ -26,7 +28,7 @@ export interface WalletActionResult {
 /**
  * Commit bill wallet deductions against live DB room balances and log into wallet_ledger.
  * Idempotent: skips if meter_logs.wallet_deduction_committed is already true
- * or if wallet_ledger already contains a deduction row for (room_no, period).
+ * or if wallet_ledger already contains a net deduction row for (room_no, period).
  */
 export async function commitBillWalletDeductions(
   supabase: SupabaseClient,
@@ -35,9 +37,10 @@ export async function commitBillWalletDeductions(
   const { room, period, createdBy = 'admin' } = params;
   const wantContrib = Math.max(0, Number(params.contributionDeducted) || 0);
   const wantCommonFeePrepaid = Math.max(0, Number(params.commonFeePrepaidDeducted) || 0);
+  const wantOwnerAdvance = Math.max(0, Number(params.ownerAdvanceDeducted) || 0);
   const wantPrepaid = Math.max(0, Number(params.prepaidDeducted) || 0);
 
-  if (wantContrib === 0 && wantCommonFeePrepaid === 0 && wantPrepaid === 0) {
+  if (wantContrib === 0 && wantCommonFeePrepaid === 0 && wantOwnerAdvance === 0 && wantPrepaid === 0) {
     return { committed: false, skippedReason: 'no_deduction' };
   }
 
@@ -56,27 +59,29 @@ export async function commitBillWalletDeductions(
     }
 
     // 2. Idempotency check on wallet_ledger
-    const { data: existingDeductions, error: ledgerCheckErr } = await supabase
-      .from('wallet_ledger')
-      .select('wallet_type, amount')
-      .eq('room_no', room.room_no)
-      .eq('ref_period', period)
-      .eq('entry_type', 'deduction');
+    const [{ data: existingDeductions, error: ledgerCheckErr }, { data: existingRefunds, error: refundCheckErr }] =
+      await Promise.all([
+        supabase
+          .from('wallet_ledger')
+          .select('wallet_type, amount')
+          .eq('room_no', room.room_no)
+          .eq('ref_period', period)
+          .eq('entry_type', 'deduction'),
+        supabase
+          .from('wallet_ledger')
+          .select('wallet_type, amount')
+          .eq('room_no', room.room_no)
+          .eq('ref_period', period)
+          .eq('entry_type', 'refund'),
+      ]);
 
     if (ledgerCheckErr) throw ledgerCheckErr;
-
-    const { data: existingRefunds, error: refundCheckErr } = await supabase
-      .from('wallet_ledger')
-      .select('wallet_type, amount')
-      .eq('room_no', room.room_no)
-      .eq('ref_period', period)
-      .eq('entry_type', 'refund');
-
     if (refundCheckErr) throw refundCheckErr;
 
     const netCommittedByType: Record<string, number> = {
       contribution: 0,
       common_fee_prepaid: 0,
+      owner_advance: 0,
       prepaid: 0,
     };
     (existingDeductions || []).forEach((row) => {
@@ -91,9 +96,9 @@ export async function commitBillWalletDeductions(
     if (
       netCommittedByType.contribution > 0 ||
       netCommittedByType.common_fee_prepaid > 0 ||
+      netCommittedByType.owner_advance > 0 ||
       netCommittedByType.prepaid > 0
     ) {
-      // Already deducted in ledger — just sync flag on meter_logs
       await supabase
         .from('meter_logs')
         .update({ wallet_deduction_committed: true })
@@ -105,7 +110,7 @@ export async function commitBillWalletDeductions(
     // 3. Fetch live room wallet balances from DB (never rely on stale React state)
     const { data: liveRoom, error: roomFetchErr } = await supabase
       .from('rooms')
-      .select('contribution_credit, common_fee_prepaid_credit, prepaid_credit')
+      .select('contribution_credit, common_fee_prepaid_credit, owner_advance_credit, prepaid_credit')
       .eq('room_no', room.room_no)
       .single();
 
@@ -113,14 +118,17 @@ export async function commitBillWalletDeductions(
 
     const contribBefore = Math.max(0, Number(liveRoom.contribution_credit) || 0);
     const cfPrepaidBefore = Math.max(0, Number(liveRoom.common_fee_prepaid_credit) || 0);
+    const ownerAdvBefore = Math.max(0, Number(liveRoom.owner_advance_credit) || 0);
     const prepaidBefore = Math.max(0, Number(liveRoom.prepaid_credit) || 0);
 
     const deductContrib = Math.min(contribBefore, wantContrib);
     const deductCfPrepaid = Math.min(cfPrepaidBefore, wantCommonFeePrepaid);
+    const deductOwnerAdv = Math.min(ownerAdvBefore, wantOwnerAdvance);
     const deductPrepaid = Math.min(prepaidBefore, wantPrepaid);
 
     const newContrib = Number((contribBefore - deductContrib).toFixed(2));
     const newCfPrepaid = Number((cfPrepaidBefore - deductCfPrepaid).toFixed(2));
+    const newOwnerAdv = Number((ownerAdvBefore - deductOwnerAdv).toFixed(2));
     const newPrepaid = Number((prepaidBefore - deductPrepaid).toFixed(2));
 
     const nowIso = new Date().toISOString();
@@ -131,6 +139,7 @@ export async function commitBillWalletDeductions(
       .update({
         contribution_credit: newContrib,
         common_fee_prepaid_credit: newCfPrepaid,
+        owner_advance_credit: newOwnerAdv,
         prepaid_credit: newPrepaid,
         updated_at: nowIso,
       })
@@ -141,7 +150,7 @@ export async function commitBillWalletDeductions(
     // 5. Insert ledger rows
     const ledgerRows: Array<{
       room_no: string;
-      wallet_type: 'contribution' | 'common_fee_prepaid' | 'prepaid';
+      wallet_type: 'contribution' | 'common_fee_prepaid' | 'owner_advance' | 'prepaid';
       entry_type: 'deduction';
       amount: number;
       balance_after: number;
@@ -159,8 +168,8 @@ export async function commitBillWalletDeductions(
         amount: -deductContrib,
         balance_after: newContrib,
         ref_period: period,
-        description_th: `หักเครดิตสมทบทุนรอบบิล ${period}`,
-        description_en: `Contribution credit deduction for ${period}`,
+        description_th: `หักเครดิตเงินระดมทุนรอบบิล ${period}`,
+        description_en: `Fundraising credit deduction for ${period}`,
         created_by: createdBy,
       });
     }
@@ -175,6 +184,20 @@ export async function commitBillWalletDeductions(
         ref_period: period,
         description_th: `หักค่าส่วนกลางล่วงหน้ารอบบิล ${period}`,
         description_en: `Common fee prepaid deduction for ${period}`,
+        created_by: createdBy,
+      });
+    }
+
+    if (deductOwnerAdv > 0) {
+      ledgerRows.push({
+        room_no: room.room_no,
+        wallet_type: 'owner_advance',
+        entry_type: 'deduction',
+        amount: -deductOwnerAdv,
+        balance_after: newOwnerAdv,
+        ref_period: period,
+        description_th: `หักเงินสำรองจ่ายรอบบิล ${period}`,
+        description_en: `Owner advance credit deduction for ${period}`,
         created_by: createdBy,
       });
     }
@@ -204,6 +227,7 @@ export async function commitBillWalletDeductions(
       .update({
         contribution_deducted: deductContrib,
         common_fee_prepaid_deducted: deductCfPrepaid,
+        owner_advance_deducted: deductOwnerAdv,
         prepaid_deducted: deductPrepaid,
         wallet_deduction_committed: true,
       })
@@ -217,6 +241,7 @@ export async function commitBillWalletDeductions(
       deducted: {
         contribution: deductContrib,
         commonFeePrepaid: deductCfPrepaid,
+        ownerAdvance: deductOwnerAdv,
         prepaid: deductPrepaid,
       },
     };
@@ -239,7 +264,10 @@ export interface RefundBillDeductionsParams {
 export async function refundBillWalletDeductions(
   supabase: SupabaseClient,
   params: RefundBillDeductionsParams
-): Promise<{ refunded: boolean; amounts: { contribution: number; commonFeePrepaid: number; prepaid: number } }> {
+): Promise<{
+  refunded: boolean;
+  amounts: { contribution: number; commonFeePrepaid: number; ownerAdvance: number; prepaid: number };
+}> {
   const { roomNo, period, createdBy = 'admin' } = params;
 
   try {
@@ -264,6 +292,7 @@ export async function refundBillWalletDeductions(
     const netToRefund = {
       contribution: 0,
       common_fee_prepaid: 0,
+      owner_advance: 0,
       prepaid: 0,
     };
 
@@ -282,9 +311,10 @@ export async function refundBillWalletDeductions(
 
     const refundContrib = Math.max(0, Number(netToRefund.contribution.toFixed(2)));
     const refundCfPrepaid = Math.max(0, Number(netToRefund.common_fee_prepaid.toFixed(2)));
+    const refundOwnerAdv = Math.max(0, Number(netToRefund.owner_advance.toFixed(2)));
     const refundPrepaid = Math.max(0, Number(netToRefund.prepaid.toFixed(2)));
 
-    if (refundContrib === 0 && refundCfPrepaid === 0 && refundPrepaid === 0) {
+    if (refundContrib === 0 && refundCfPrepaid === 0 && refundOwnerAdv === 0 && refundPrepaid === 0) {
       await supabase
         .from('meter_logs')
         .update({ wallet_deduction_committed: false })
@@ -292,13 +322,13 @@ export async function refundBillWalletDeductions(
         .eq('room_no', roomNo);
       return {
         refunded: false,
-        amounts: { contribution: 0, commonFeePrepaid: 0, prepaid: 0 },
+        amounts: { contribution: 0, commonFeePrepaid: 0, ownerAdvance: 0, prepaid: 0 },
       };
     }
 
     const { data: liveRoom, error: roomFetchErr } = await supabase
       .from('rooms')
-      .select('contribution_credit, common_fee_prepaid_credit, prepaid_credit')
+      .select('contribution_credit, common_fee_prepaid_credit, owner_advance_credit, prepaid_credit')
       .eq('room_no', roomNo)
       .single();
 
@@ -306,6 +336,7 @@ export async function refundBillWalletDeductions(
 
     const newContrib = Number(((Number(liveRoom.contribution_credit) || 0) + refundContrib).toFixed(2));
     const newCfPrepaid = Number(((Number(liveRoom.common_fee_prepaid_credit) || 0) + refundCfPrepaid).toFixed(2));
+    const newOwnerAdv = Number(((Number(liveRoom.owner_advance_credit) || 0) + refundOwnerAdv).toFixed(2));
     const newPrepaid = Number(((Number(liveRoom.prepaid_credit) || 0) + refundPrepaid).toFixed(2));
 
     const { error: roomUpdErr } = await supabase
@@ -313,6 +344,7 @@ export async function refundBillWalletDeductions(
       .update({
         contribution_credit: newContrib,
         common_fee_prepaid_credit: newCfPrepaid,
+        owner_advance_credit: newOwnerAdv,
         prepaid_credit: newPrepaid,
         updated_at: new Date().toISOString(),
       })
@@ -322,7 +354,7 @@ export async function refundBillWalletDeductions(
 
     const refundRows: Array<{
       room_no: string;
-      wallet_type: 'contribution' | 'common_fee_prepaid' | 'prepaid';
+      wallet_type: 'contribution' | 'common_fee_prepaid' | 'owner_advance' | 'prepaid';
       entry_type: 'refund';
       amount: number;
       balance_after: number;
@@ -340,8 +372,8 @@ export async function refundBillWalletDeductions(
         amount: refundContrib,
         balance_after: newContrib,
         ref_period: period,
-        description_th: `คืนเครดิตสมทบทุนจากการยกเลิกชำระรอบบิล ${period}`,
-        description_en: `Contribution credit refunded from cancelled payment (${period})`,
+        description_th: `คืนเครดิตเงินระดมทุนจากการยกเลิกชำระรอบบิล ${period}`,
+        description_en: `Fundraising credit refunded from cancelled payment (${period})`,
         created_by: createdBy,
       });
     }
@@ -355,6 +387,19 @@ export async function refundBillWalletDeductions(
         ref_period: period,
         description_th: `คืนค่าส่วนกลางล่วงหน้าจากการยกเลิกชำระรอบบิล ${period}`,
         description_en: `Common fee prepaid refunded from cancelled payment (${period})`,
+        created_by: createdBy,
+      });
+    }
+    if (refundOwnerAdv > 0) {
+      refundRows.push({
+        room_no: roomNo,
+        wallet_type: 'owner_advance',
+        entry_type: 'refund',
+        amount: refundOwnerAdv,
+        balance_after: newOwnerAdv,
+        ref_period: period,
+        description_th: `คืนเงินสำรองจ่ายจากการยกเลิกชำระรอบบิล ${period}`,
+        description_en: `Owner advance credit refunded from cancelled payment (${period})`,
         created_by: createdBy,
       });
     }
@@ -388,6 +433,7 @@ export async function refundBillWalletDeductions(
       amounts: {
         contribution: refundContrib,
         commonFeePrepaid: refundCfPrepaid,
+        ownerAdvance: refundOwnerAdv,
         prepaid: refundPrepaid,
       },
     };

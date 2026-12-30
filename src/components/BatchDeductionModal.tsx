@@ -148,7 +148,7 @@ export const BatchDeductionModal: React.FC<BatchDeductionModalProps> = ({
         <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between">
           <div>
             <h3 className="font-bold text-sm flex items-center gap-2">
-              <span>💰 กำหนดยอดลดหย่อนเงินสมทบระดมทุน (กลุ่มห้องที่เลือก)</span>
+              <span>💰 กำหนดยอดลดหย่อนเงินระดมทุน (กลุ่มห้องที่เลือก)</span>
             </h3>
             <p className="text-[11px] text-slate-400 mt-0.5">
               รอบบิล: <b className="text-sky-300 font-mono">{period}</b> • เลือกไว้ทั้งหมด{' '}
@@ -175,13 +175,13 @@ export const BatchDeductionModal: React.FC<BatchDeductionModalProps> = ({
           {/* Status Banner */}
           <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 space-y-1">
             <div className="font-bold text-emerald-950 flex items-center justify-between">
-              <span>📊 สรุปยอดเงินสมทบของห้องที่เลือก:</span>
+              <span>📊 สรุปยอดเงินระดมทุนของห้องที่เลือก:</span>
               <span className="font-mono text-emerald-800 text-sm">
                 {totalFundSelected.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
               </span>
             </div>
             <div className="text-[11px] text-emerald-800">
-              มีห้องที่มีเงินสมทบสะสม <b>{roomsWithFund.length}</b> ห้อง (จากที่เลือกทั้งหมด {selectedRooms.length} ห้อง)
+              มีห้องที่มีเงินระดมทุนสะสม <b>{roomsWithFund.length}</b> ห้อง (จากที่เลือกทั้งหมด {selectedRooms.length} ห้อง)
             </div>
           </div>
 
@@ -211,7 +211,7 @@ export const BatchDeductionModal: React.FC<BatchDeductionModalProps> = ({
                   ❌ ไม่ลดหย่อน (0 บาท สำหรับทุกห้องที่เลือก)
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  ตั้งค่ายอดลดหย่อนในบิลเป็น 0 บาท เงินสมทบสะสมของลูกบ้านจะยังคงอยู่ครบ ไม่ถูกหักในรอบบิลนี้
+                  ตั้งค่ายอดลดหย่อนในบิลเป็น 0 บาท เงินระดมทุนสะสมของลูกบ้านจะยังคงอยู่ครบ ไม่ถูกหักในรอบบิลนี้
                 </div>
               </div>
             </label>
@@ -236,7 +236,7 @@ export const BatchDeductionModal: React.FC<BatchDeductionModalProps> = ({
                   ✨ ลดหย่อนเต็มจำนวนค่าส่วนกลาง (300 / 500 / 600 บ.)
                 </div>
                 <div className="text-[11px] text-emerald-700 mt-0.5">
-                  หักค่าส่วนกลางเต็มจำนวนให้ทันทีเฉพาะห้องที่มีเงินสมทบสะสม (หากเงินสะสมน้อยกว่าค่าส่วนกลาง จะหักเท่าที่เงินมี)
+                  หักค่าส่วนกลางเต็มจำนวนให้ทันทีเฉพาะห้องที่มีเงินระดมทุนสะสม (หากเงินสะสมน้อยกว่าค่าส่วนกลาง จะหักเท่าที่เงินมี)
                 </div>
               </div>
             </label>
@@ -261,7 +261,7 @@ export const BatchDeductionModal: React.FC<BatchDeductionModalProps> = ({
                   🔢 กำหนดจำนวนเงินลดหย่อนเอง (บาท)
                 </div>
                 <div className="text-[11px] text-blue-700 mt-0.5 mb-2">
-                  ระบุจำนวนเงินที่ต้องการลดหย่อนให้เท่ากันทุกห้อง (สูงสุดไม่เกินค่าส่วนกลางและยอดเงินสมทบของห้องนั้น)
+                  ระบุจำนวนเงินที่ต้องการลดหย่อนให้เท่ากันทุกห้อง (สูงสุดไม่เกินค่าส่วนกลางและยอดเงินระดมทุนของห้องนั้น)
                 </div>
                 {deductionMode === 'custom' && (
                   <div className="flex items-center gap-2">

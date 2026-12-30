@@ -911,7 +911,7 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
                     )}
                     {rBill.contribution_deducted > 0 && (
                       <tr className="border-b border-neutral-300 font-semibold text-blue-800">
-                        <td className="py-1">★ หักเครดิตสมทบทุน / Fund Credit</td>
+                        <td className="py-1">★ หักเงินระดมทุน / Fundraising Credit</td>
                         <td className="text-right font-mono">-{rBill.contribution_deducted.toFixed(2)}</td>
                       </tr>
                     )}
@@ -921,11 +921,34 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
                         <td className="text-right font-mono">-{rBill.common_fee_prepaid_deducted.toFixed(2)}</td>
                       </tr>
                     )}
+                    {rBill.owner_advance_deducted > 0 && (
+                      <tr className="border-b border-neutral-300 font-semibold text-amber-900">
+                        <td className="py-1">★ หักเงินสำรองจ่าย / Owner Advance Credit</td>
+                        <td className="text-right font-mono">-{rBill.owner_advance_deducted.toFixed(2)}</td>
+                      </tr>
+                    )}
                     {rBill.prepaid_deducted > 0 && (
                       <tr className="border-b border-neutral-300 font-semibold text-emerald-800">
                         <td className="py-1">★ หักเงินฝากจ่ายบิล / Bill Deposit</td>
                         <td className="text-right font-mono">-{rBill.prepaid_deducted.toFixed(2)}</td>
                       </tr>
+                    )}
+                    {rBill.debt_installment_due > 0 && (
+                      <>
+                        <tr className="border-b border-black font-bold bg-neutral-100">
+                          <td className="py-1 px-1">รวมยอดบิลปกติ / Regular Bill Subtotal</td>
+                          <td className="text-right font-mono px-1">{rBill.regular_bill_amount.toFixed(2)}</td>
+                        </tr>
+                        <tr className="bg-neutral-100 border-b border-black">
+                          <td colSpan={2} className="font-bold py-1 px-1 text-[11px]">
+                            ผ่อนชำระยอดค้าง / Debt Installment
+                          </td>
+                        </tr>
+                        <tr className="border-b border-neutral-300 font-semibold">
+                          <td className="py-1">• ชำระหักยอดค้าง / Debt Deduction</td>
+                          <td className="text-right font-mono">+{rBill.debt_installment_due.toFixed(2)}</td>
+                        </tr>
+                      </>
                     )}
                     {rBill.outstanding_balance > 0 && (
                       <tr className="border-b border-neutral-300 font-bold text-amber-900">
@@ -949,6 +972,15 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
                     <span className="text-xs font-bold text-black ml-1.5">บาท/THB</span>
                   </div>
                 </div>
+
+                {rBill.debt_installment_due > 0 && (
+                  <div className="border border-black bg-neutral-50 text-black px-2.5 py-1.5 rounded mb-2 text-[10.5px]">
+                    <div className="font-bold">สรุปยอดค้าง / Debt Balance Summary</div>
+                    <div className="font-mono mt-0.5">
+                      ยกมา / Prev: {rBill.debt_balance_before.toLocaleString('th-TH', { minimumFractionDigits: 2 })} | หักรอบนี้ / Deducted: -{(rLog?.debt_installment_paid !== undefined && rLog?.debt_installment_paid !== null ? Number(rLog.debt_installment_paid) : rBill.debt_installment_due).toLocaleString('th-TH', { minimumFractionDigits: 2 })} | คงเหลือ / Balance: {rBill.debt_balance_after.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                    </div>
+                  </div>
+                )}
 
                 {/* Paid Status & Signature */}
                 <div className="bg-white border border-black p-2.5 rounded text-xs text-black flex justify-between items-center">

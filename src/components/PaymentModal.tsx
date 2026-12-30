@@ -1,7 +1,7 @@
 'use client';
 
 // Payment Recording Modal & Automatic Receipt Launcher with LINE Receipt Image Push
-// Version 2.37 - Add 0-Quota Save Receipt Image & Download PNG Options (DRY Capture Helper)
+// Version 2.38 - 4-pocket wallet (owner_advance), Debt Restructure Plan deduction & bilingual receipt
 
 import React, { useState, useRef } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
@@ -21,6 +21,7 @@ import {
   isNormalRoomStatus,
 } from '@/utils/billing';
 import { commitBillWalletDeductions } from '@/utils/wallet';
+import { syncBillDebtDeduction } from '@/utils/debtPlan';
 import { DEFAULT_LINE_TEMPLATES, renderTemplatePrimaryText } from '@/utils/lineTemplates';
 import { toPng } from 'html-to-image';
 
@@ -71,12 +72,36 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     meterLog && meterLog.contribution_deducted !== undefined && meterLog.contribution_deducted !== null
       ? Number(meterLog.contribution_deducted)
       : 0;
-  const billCalcOptions = isDeductionLocked
+  const hasLockedDebtSnapshot = Boolean(
+    meterLog &&
+      (meterLog.is_paid || meterLog.debt_deduction_committed) &&
+      (Number(meterLog.debt_installment_due) > 0 || meterLog.debt_plan_id)
+  );
+  const lockedDebtSnapshot = hasLockedDebtSnapshot
     ? {
-        explicitCommonFeePrepaidDeducted: Number(meterLog?.common_fee_prepaid_deducted) || 0,
-        useLockedDeductions: true,
+        planId: meterLog?.debt_plan_id || null,
+        installmentDue: Math.max(0, Number(meterLog?.debt_installment_due) || 0),
+        balanceBefore:
+          meterLog?.debt_balance_before !== null && meterLog?.debt_balance_before !== undefined
+            ? Number(meterLog.debt_balance_before) || 0
+            : 0,
+        balanceAfter:
+          meterLog?.debt_balance_after !== null && meterLog?.debt_balance_after !== undefined
+            ? Number(meterLog.debt_balance_after) || 0
+            : 0,
       }
-    : undefined;
+    : null;
+  const billCalcOptions = {
+    ...(isDeductionLocked
+      ? {
+          explicitCommonFeePrepaidDeducted: Number(meterLog?.common_fee_prepaid_deducted) || 0,
+          explicitOwnerAdvanceDeducted: Number(meterLog?.owner_advance_deducted) || 0,
+          useLockedDeductions: true,
+        }
+      : {}),
+    debtPlan: room.active_debt_plan || null,
+    lockedDebtSnapshot,
+  };
   const lockedPrepaidParam = isDeductionLocked ? Number(meterLog?.prepaid_deducted) || 0 : undefined;
 
   const billCalc = calculateBill(
@@ -100,15 +125,16 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const hasAnyWalletDeduction =
     billCalc.contribution_deducted > 0 ||
     billCalc.common_fee_prepaid_deducted > 0 ||
+    billCalc.owner_advance_deducted > 0 ||
     billCalc.prepaid_deducted > 0;
   const isZeroBahtDepositSettlement = remainingDue === 0 && hasAnyWalletDeduction;
 
-  // Suggested Late Fee calculation
+  // Suggested Late Fee calculation (principal strictly excludes negotiated debt!)
   const suggested = calculateSuggestedLateFee(
     room,
     period,
     config,
-    totalDue - currentLateFee,
+    Math.max(0, billCalc.regular_bill_amount - currentLateFee),
     undefined,
     alreadyPaid
   );
@@ -129,6 +155,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     totalPaidAfter: number;
     remainingAfter: number;
     isPartial: boolean;
+    debtPaidForPeriod: number;
+    debtBalanceBefore: number;
+    debtBalanceAfter: number;
   } | null>(null);
   const [isSendingLine, setIsSendingLine] = useState(false);
   const [isSavingReceiptOnly, setIsSavingReceiptOnly] = useState(false);
@@ -206,7 +235,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             special_items_note: billCalc.special_items_note || null,
             contribution_deducted: billCalc.contribution_deducted,
             common_fee_prepaid_deducted: billCalc.common_fee_prepaid_deducted,
+            owner_advance_deducted: billCalc.owner_advance_deducted,
             prepaid_deducted: billCalc.prepaid_deducted,
+            debt_plan_id: billCalc.debt_plan_id || null,
+            debt_installment_due: billCalc.debt_installment_due,
+            debt_balance_before: billCalc.debt_plan_id ? billCalc.debt_balance_before : null,
+            debt_balance_after: billCalc.debt_plan_id ? billCalc.debt_balance_after : null,
             total_amount: billCalc.total_amount,
             paid_amount: newPaidAmount,
             is_paid: willBeFullyPaid,
@@ -228,9 +262,29 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         period,
         contributionDeducted: billCalc.contribution_deducted,
         commonFeePrepaidDeducted: billCalc.common_fee_prepaid_deducted,
+        ownerAdvanceDeducted: billCalc.owner_advance_deducted,
         prepaidDeducted: billCalc.prepaid_deducted,
         createdBy: 'admin',
       });
+
+      // 1c. Sync debt restructure plan installment deduction (regular bill settled first; idempotent)
+      let debtPaidForPeriod = 0;
+      let debtBalBefore = billCalc.debt_balance_before;
+      let debtBalAfter = billCalc.debt_balance_after;
+      if (billCalc.debt_plan_id && billCalc.debt_installment_due > 0) {
+        const debtRes = await syncBillDebtDeduction(supabase, {
+          roomNo: room.room_no,
+          period,
+          planId: billCalc.debt_plan_id,
+          regularBillTotal: billCalc.regular_bill_amount,
+          debtInstallmentDue: billCalc.debt_installment_due,
+          newCumulativePaid: newPaidAmount,
+          createdBy: 'admin',
+        });
+        debtPaidForPeriod = debtRes.totalDebtPaidForPeriod;
+        debtBalBefore = debtRes.balanceBefore;
+        debtBalAfter = debtRes.balanceAfter;
+      }
 
       // If admin manually adjusted late fee during a partial payment, lock it so daily sync won't overwrite
       if (
@@ -305,6 +359,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         totalPaidAfter: newPaidAmount,
         remainingAfter: remainingAfterThisPayment,
         isPartial: !willBeFullyPaid,
+        debtPaidForPeriod,
+        debtBalanceBefore: debtBalBefore,
+        debtBalanceAfter: debtBalAfter,
       });
 
       onPaymentSuccess(room.room_no);
@@ -614,7 +671,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                       )}
                       {billCalc.contribution_deducted > 0 && (
                         <tr className="border-b border-neutral-300 font-semibold text-blue-800">
-                          <td className="py-1">★ หักเครดิตสมทบทุน / Fund Credit</td>
+                          <td className="py-1">★ หักเงินระดมทุน / Fundraising Credit</td>
                           <td className="text-right font-mono">-{billCalc.contribution_deducted.toFixed(2)}</td>
                         </tr>
                       )}
@@ -624,11 +681,36 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                           <td className="text-right font-mono">-{billCalc.common_fee_prepaid_deducted.toFixed(2)}</td>
                         </tr>
                       )}
+                      {billCalc.owner_advance_deducted > 0 && (
+                        <tr className="border-b border-neutral-300 font-semibold text-amber-900">
+                          <td className="py-1">★ หักเงินสำรองจ่าย / Owner Advance Credit</td>
+                          <td className="text-right font-mono">-{billCalc.owner_advance_deducted.toFixed(2)}</td>
+                        </tr>
+                      )}
                       {billCalc.prepaid_deducted > 0 && (
                         <tr className="border-b border-neutral-300 font-semibold text-emerald-800">
                           <td className="py-1">★ หักเงินฝากจ่ายบิล / Bill Deposit</td>
                           <td className="text-right font-mono">-{billCalc.prepaid_deducted.toFixed(2)}</td>
                         </tr>
+                      )}
+                      {billCalc.debt_installment_due > 0 && (
+                        <>
+                          <tr className="border-b border-black font-bold bg-neutral-100">
+                            <td className="py-1 px-1">รวมยอดบิลปกติ / Regular Bill Subtotal</td>
+                            <td className="text-right font-mono px-1">{billCalc.regular_bill_amount.toFixed(2)}</td>
+                          </tr>
+                          <tr className="bg-neutral-100 border-b border-black">
+                            <td colSpan={2} className="font-bold py-1 px-1 text-[11px]">
+                              ผ่อนชำระยอดค้าง / Debt Installment
+                            </td>
+                          </tr>
+                          <tr className="border-b border-neutral-300 font-semibold">
+                            <td className="py-1">• ชำระหักยอดค้าง / Debt Deduction</td>
+                            <td className="text-right font-mono">
+                              +{billCalc.debt_installment_due.toFixed(2)}
+                            </td>
+                          </tr>
+                        </>
                       )}
                       {billCalc.outstanding_balance > 0 && (
                         <tr className="border-b border-neutral-300 font-bold text-amber-900">
@@ -662,6 +744,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                       <span className="text-xs font-bold text-black ml-1.5">บาท/THB</span>
                     </div>
                   </div>
+
+                  {billCalc.debt_installment_due > 0 && (
+                    <div className="border border-black bg-neutral-50 text-black px-2.5 py-1.5 rounded mb-2 text-[10.5px]">
+                      <div className="font-bold">สรุปยอดค้าง / Debt Balance Summary</div>
+                      <div className="font-mono mt-0.5">
+                        ยกมา / Prev: {successReceipt.debtBalanceBefore.toLocaleString('th-TH', { minimumFractionDigits: 2 })} | หักรอบนี้ / Deducted: -{successReceipt.debtPaidForPeriod.toLocaleString('th-TH', { minimumFractionDigits: 2 })} | คงเหลือ / Balance: {successReceipt.debtBalanceAfter.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                      </div>
+                    </div>
+                  )}
 
                   {successReceipt.isPartial && (
                     <div className="border-2 border-black bg-neutral-200 text-black px-2.5 py-1.5 rounded flex justify-between items-center mb-2 text-xs font-bold">

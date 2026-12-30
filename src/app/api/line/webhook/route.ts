@@ -23,6 +23,8 @@ import {
   DEFAULT_LINE_TEMPLATES,
   renderTemplatePrimaryText,
 } from '@/utils/lineTemplates';
+import { hydrateRoomsWithDebtPlans } from '@/utils/debtPlan';
+import type { Room, DebtRestructurePlan } from '@/types/condo';
 
 function verifySignature(body: string, channelSecret: string, signature: string | null): boolean {
   if (!signature || !channelSecret) return true;
@@ -1019,7 +1021,19 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
           .eq('line_user_id', lineUserId)
           .neq('status', 'รวมห้องคู่')
           .order('room_no', { ascending: true });
-        const linkedRoomsList = linkedRoomsData || [];
+        const linkedRoomNos = (linkedRoomsData || []).map((r) => r.room_no).filter(Boolean);
+        const { data: activePlansData } =
+          linkedRoomNos.length > 0
+            ? await supabase
+                .from('debt_restructure_plans')
+                .select('*')
+                .eq('status', 'active')
+                .in('room_no', linkedRoomNos)
+            : { data: [] };
+        const linkedRoomsList = hydrateRoomsWithDebtPlans(
+          (linkedRoomsData || []) as Room[],
+          (activePlansData || []) as DebtRestructurePlan[]
+        );
 
         const bankInfoText = `ธนาคาร (Bank): ${formatBankNameBilingualWebhook(config.BANK_NAME || 'ธนาคารกสิกรไทย')}\nเลขที่บัญชี (Account No.): ${config.BANK_ACCOUNT_NO || '-'}\nชื่อบัญชี (Account Name): ${config.BANK_ACCOUNT_NAME || condoName}`;
 
@@ -1295,7 +1309,7 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
               }
               if (bill.contribution_deducted > 0) {
                 extraLines.push(
-                  `• หักเครดิตสมทบทุนซ่อมตึก (Fund Credit): -${bill.contribution_deducted.toLocaleString()} บาท`
+                  `• หักเงินระดมทุน (Fundraising Credit): -${bill.contribution_deducted.toLocaleString()} บาท`
                 );
               }
               if (bill.common_fee_prepaid_deducted > 0) {
@@ -1303,8 +1317,24 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
                   `• หักค่าส่วนกลางล่วงหน้า (Common Fee Prepaid): -${bill.common_fee_prepaid_deducted.toLocaleString()} บาท`
                 );
               }
+              if (bill.owner_advance_deducted > 0) {
+                extraLines.push(
+                  `• หักเงินสำรองจ่าย (Owner Advance Credit): -${bill.owner_advance_deducted.toLocaleString()} บาท`
+                );
+              }
               if (bill.prepaid_deducted > 0) {
                 extraLines.push(`• หักเงินฝากจ่ายบิล (Bill Deposit): -${bill.prepaid_deducted.toLocaleString()} บาท`);
+              }
+              if (bill.debt_installment_due > 0) {
+                extraLines.push(
+                  `• รวมยอดบิลปกติ (Regular Bill Subtotal): ${bill.regular_bill_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท`
+                );
+                extraLines.push(
+                  `• ชำระหักยอดค้าง (Debt Deduction): +${bill.debt_installment_due.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท`
+                );
+                extraLines.push(
+                  `  ยอดค้างคงเหลือ / Remaining Debt: ยกมา/Prev ${bill.debt_balance_before.toLocaleString('th-TH', { minimumFractionDigits: 2 })} | หักรอบนี้/Deducted -${bill.debt_installment_due.toLocaleString('th-TH', { minimumFractionDigits: 2 })} | คงเหลือ/Balance ${bill.debt_balance_after.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท`
+                );
               }
               if (bill.outstanding_balance > 0) {
                 extraLines.push(`• ยอดค้างชำระยกมา (Arrears): +${bill.outstanding_balance.toLocaleString()} บาท`);

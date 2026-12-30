@@ -1,7 +1,7 @@
 'use client';
 
 // Batch Payment Recording Modal for Multi-Room Owners
-// Version 2.33 - Commit 2-pocket wallet deductions & skip 0-baht transaction rows
+// Version 2.38 - Commit 4-pocket wallet deductions (owner_advance) & sync Debt Restructure Plans
 
 import React, { useState, useMemo } from 'react';
 import { Room, MeterLog, CondoConfig } from '@/types/condo';
@@ -13,6 +13,7 @@ import {
   getLogPaymentSummary,
 } from '@/utils/billing';
 import { commitBillWalletDeductions } from '@/utils/wallet';
+import { syncBillDebtDeduction } from '@/utils/debtPlan';
 
 interface MultiRoomPayModalProps {
   rooms: Room[];
@@ -150,7 +151,12 @@ export const MultiRoomPayModal: React.FC<MultiRoomPayModalProps> = ({
             special_items_note: rb.bill.special_items_note || null,
             contribution_deducted: rb.bill.contribution_deducted,
             common_fee_prepaid_deducted: rb.bill.common_fee_prepaid_deducted,
+            owner_advance_deducted: rb.bill.owner_advance_deducted,
             prepaid_deducted: rb.bill.prepaid_deducted,
+            debt_plan_id: rb.bill.debt_plan_id || null,
+            debt_installment_due: rb.bill.debt_installment_due,
+            debt_balance_before: rb.bill.debt_plan_id ? rb.bill.debt_balance_before : null,
+            debt_balance_after: rb.bill.debt_plan_id ? rb.bill.debt_balance_after : null,
             total_amount: rb.bill.total_amount,
             paid_amount: rb.bill.total_amount,
             is_paid: true,
@@ -168,9 +174,22 @@ export const MultiRoomPayModal: React.FC<MultiRoomPayModalProps> = ({
           period,
           contributionDeducted: rb.bill.contribution_deducted,
           commonFeePrepaidDeducted: rb.bill.common_fee_prepaid_deducted,
+          ownerAdvanceDeducted: rb.bill.owner_advance_deducted,
           prepaidDeducted: rb.bill.prepaid_deducted,
           createdBy: 'admin',
         });
+
+        if (rb.bill.debt_plan_id && rb.bill.debt_installment_due > 0) {
+          await syncBillDebtDeduction(supabase, {
+            roomNo: rb.room.room_no,
+            period,
+            planId: rb.bill.debt_plan_id,
+            regularBillTotal: rb.bill.regular_bill_amount,
+            debtInstallmentDue: rb.bill.debt_installment_due,
+            newCumulativePaid: rb.bill.total_amount,
+            createdBy: 'admin',
+          });
+        }
       }
 
       // 2. If overpaid, credit excess to prepaid deposit (bill deposit wallet) of first checked room

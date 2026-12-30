@@ -184,7 +184,7 @@ export function ConsolidatedBillPreviewModal({
                 )}
                 {formatted.totalDeductions > 0 && (
                   <div className="flex justify-between items-center text-emerald-700 font-medium">
-                    <span>• หักลดหย่อน (เงินสมทบ/ฝากล่วงหน้า):</span>
+                    <span>• หักลดหย่อน (เงินระดมทุน/สำรองจ่าย/ฝากล่วงหน้า):</span>
                     <span className="font-mono font-bold">
                       -{formatted.totalDeductions.toLocaleString()} บ.
                     </span>
