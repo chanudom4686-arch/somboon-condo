@@ -1056,7 +1056,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                                   ชื่อบัญชี: {bankAccName}
                                   {bill.contribution_after > 0 && (
                                     <span className="font-semibold text-[11.5px] ml-1">
-                                      (เครดิต {bill.contribution_after.toLocaleString()} ฿)
+                                      (เงินระดมทุน {bill.contribution_after.toLocaleString()} ฿)
                                     </span>
                                   )}
                                 </div>
@@ -1073,7 +1073,7 @@ export const PrintBills4PerA4: React.FC<PrintBillsProps> = ({
                                   <span className="break-words">{bankAccName}</span>
                                   {bill.contribution_after > 0 && (
                                     <span className="whitespace-nowrap text-[10px]">
-                                      เครดิต {bill.contribution_after.toLocaleString()}฿
+                                      เงินระดมทุน {bill.contribution_after.toLocaleString()}฿
                                     </span>
                                   )}
                                 </div>

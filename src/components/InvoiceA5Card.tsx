@@ -440,7 +440,7 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
                 <span className="break-words">{bankAccName}</span>
                 {bill.contribution_after > 0 && (
                   <span className="whitespace-nowrap text-[11.5px]">
-                    เครดิต {bill.contribution_after.toLocaleString()}฿
+                    เงินระดมทุน {bill.contribution_after.toLocaleString()}฿
                   </span>
                 )}
               </div>
@@ -748,7 +748,7 @@ export const SingleRoomInvoiceA5Card: React.FC<SingleRoomInvoiceA5CardProps> = (
               ชื่อบัญชี: {bankAccName}
               {bill.contribution_after > 0 && (
                 <span className="font-semibold text-[11.5px] ml-1">
-                  (เครดิต {bill.contribution_after.toLocaleString()} ฿)
+                  (เงินระดมทุน {bill.contribution_after.toLocaleString()} ฿)
                 </span>
               )}
             </div>

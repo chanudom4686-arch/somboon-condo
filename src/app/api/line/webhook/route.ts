@@ -16,6 +16,7 @@ import {
   getLogPaidAmount,
   resolveRoomNo,
   getLogPaymentSummary,
+  getTransactionBillingPeriod,
 } from '@/utils/billing';
 import {
   parseConfigToBubbles,
@@ -40,6 +41,28 @@ function getPreviousPeriod(period: string): string {
   if (month < 1 || month > 12) return period;
   if (month === 1) return `${year - 1}-12`;
   return `${year}-${String(month - 1).padStart(2, '0')}`;
+}
+
+function formatThaiPeriodShort(period: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec((period || '').trim());
+  if (!m) return period;
+  const thaiMonths = [
+    'ม.ค.',
+    'ก.พ.',
+    'มี.ค.',
+    'เม.ย.',
+    'พ.ค.',
+    'มิ.ย.',
+    'ก.ค.',
+    'ส.ค.',
+    'ก.ย.',
+    'ต.ค.',
+    'พ.ย.',
+    'ธ.ค.',
+  ];
+  const monthLabel = thaiMonths[parseInt(m[2], 10) - 1] || m[2];
+  const beYear = Number(m[1]) + 543;
+  return `${monthLabel} ${beYear}`;
 }
 
 function formatOrdinalEn(dayStr: string): string {
@@ -1096,21 +1119,137 @@ Please tap "ลงทะเบียน (Register)" on the Rich Menu below (or t
 
           let buildingFinanceText = '';
           if (mode === 'system_finance' || matchedRule.reply_text.includes('{building_finance}')) {
-            const { data: allTxs } = await supabase
-              .from('transactions')
-              .select('*')
-              .order('tx_date', { ascending: false })
-              .limit(5000);
+            const [{ data: allTxs }, { data: activeRooms }, { data: periodLogs }] = await Promise.all([
+              supabase
+                .from('transactions')
+                .select('type, category, amount, payment_method, billing_period, tx_date, note, is_paid, room_no')
+                .order('tx_date', { ascending: false })
+                .limit(5000),
+              supabase
+                .from('rooms')
+                .select('room_no, status')
+                .neq('status', 'รวมห้องคู่'),
+              supabase
+                .from('meter_logs')
+                .select('room_no, is_paid, paid_amount')
+                .eq('period', publishedPeriod),
+            ]);
 
-            const totalIn = (allTxs || [])
-              .filter((t: any) => t.type === 'รายรับ' || t.type === 'income')
-              .reduce((s: number, t: any) => s + (Number(t.amount) || 0), 0);
-            const totalOut = (allTxs || [])
-              .filter((t: any) => t.type === 'รายจ่าย' || t.type === 'expense')
-              .reduce((s: number, t: any) => s + (Number(t.amount) || 0), 0);
-            const netBal = totalIn - totalOut;
+            const fmtAmt = (n: number) =>
+              Number(n || 0).toLocaleString('th-TH', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              });
 
-            buildingFinanceText = `• รายรับรวมของอาคาร (Total Income): +${totalIn.toLocaleString()} บาท\n• รายจ่ายรวมของอาคาร (Total Expense): -${totalOut.toLocaleString()} บาท\n• สถานะดุลการเงินปัจจุบัน (Net Balance): ${netBal >= 0 ? `✅ คงเหลือสุทธิ +${netBal.toLocaleString()} บาท` : `⚠️ ติดลบ ${netBal.toLocaleString()} บาท`}`;
+            const periodTxs = (allTxs || []).filter(
+              (t: any) => getTransactionBillingPeriod(t) === publishedPeriod
+            );
+            const incomeTxs = periodTxs.filter(
+              (t: any) => t.type === 'รายรับ' || t.type === 'income'
+            );
+            const expenseTxs = periodTxs.filter(
+              (t: any) => t.type === 'รายจ่าย' || t.type === 'expense'
+            );
+
+            const totalIn = Number(
+              incomeTxs.reduce((s: number, t: any) => s + (Number(t.amount) || 0), 0).toFixed(2)
+            );
+            const cashIn = Number(
+              incomeTxs
+                .filter((t: any) => t.payment_method === 'เงินสด' || t.payment_method === 'cash')
+                .reduce((s: number, t: any) => s + (Number(t.amount) || 0), 0)
+                .toFixed(2)
+            );
+            const transferIn = Math.max(0, Number((totalIn - cashIn).toFixed(2)));
+
+            // Group income by category
+            const incByCat: Record<string, { total: number; count: number }> = {};
+            incomeTxs.forEach((t: any) => {
+              const cat = (t.category || 'รายรับอื่นๆ').trim();
+              if (!incByCat[cat]) incByCat[cat] = { total: 0, count: 0 };
+              incByCat[cat].total = Number((incByCat[cat].total + (Number(t.amount) || 0)).toFixed(2));
+              incByCat[cat].count += 1;
+            });
+            const incCatLines = Object.entries(incByCat)
+              .sort((a, b) => b[1].total - a[1].total)
+              .map(([cat, info]) => `  • ${cat}: ${fmtAmt(info.total)} บ. (${info.count})`);
+
+            // Room collection status for publishedPeriod
+            const validRooms = (activeRooms || []).filter(
+              (r: any) => !['065', '145', '165', '187'].includes(r.room_no)
+            );
+            const validRoomSet = new Set(validRooms.map((r: any) => r.room_no));
+            const paidRoomCount = (periodLogs || []).filter(
+              (l: any) => l.is_paid === true && validRoomSet.has(l.room_no)
+            ).length;
+            const totalRoomCount = validRooms.length;
+            const collectionPct =
+              totalRoomCount > 0 ? ((paidRoomCount / totalRoomCount) * 100).toFixed(1) : '0.0';
+
+            // Expense totals & category breakdown with PDPA-safe sub-notes
+            const totalOut = Number(
+              expenseTxs.reduce((s: number, t: any) => s + (Number(t.amount) || 0), 0).toFixed(2)
+            );
+            const unpaidExpCount = expenseTxs.filter((t: any) => t.is_paid === false).length;
+
+            const expByCat: Record<
+              string,
+              { total: number; subItems: Array<{ label: string; amount: number; unpaid: boolean }> }
+            > = {};
+            expenseTxs.forEach((t: any) => {
+              const cat = (t.category || 'ค่าใช้จ่ายทั่วไป').trim();
+              const amt = Number(t.amount) || 0;
+              if (!expByCat[cat]) expByCat[cat] = { total: 0, subItems: [] };
+              expByCat[cat].total = Number((expByCat[cat].total + amt).toFixed(2));
+
+              const rawNote = (t.note || '').trim();
+              const hasRoomRef = /674\/\d+/.test(rawNote) || Boolean(t.room_no);
+              if (rawNote && rawNote !== cat && !hasRoomRef && expByCat[cat].subItems.length < 5) {
+                expByCat[cat].subItems.push({
+                  label: rawNote.length > 48 ? `${rawNote.slice(0, 48)}...` : rawNote,
+                  amount: amt,
+                  unpaid: t.is_paid === false,
+                });
+              }
+            });
+
+            const expSorted = Object.entries(expByCat).sort((a, b) => b[1].total - a[1].total);
+            const expLines: string[] = [];
+            if (expSorted.length === 0) {
+              expLines.push('  • ยังไม่มีรายการรายจ่าย / No expenses yet');
+            } else {
+              expSorted.forEach(([cat, info], idx) => {
+                expLines.push(`  ${idx + 1}. ${cat}: ${fmtAmt(info.total)} บ.`);
+                if (info.subItems.length > 0 && (info.subItems.length > 1 || expSorted.length <= 10)) {
+                  info.subItems.forEach((sub) => {
+                    expLines.push(
+                      `     - ${sub.label}: ${fmtAmt(sub.amount)} บ.${sub.unpaid ? ' (รอจ่าย)' : ''}`
+                    );
+                  });
+                }
+              });
+            }
+
+            const netBal = Number((totalIn - totalOut).toFixed(2));
+            const periodShortTh = formatThaiPeriodShort(publishedPeriod);
+
+            const lines = [
+              `📅 งวด ${publishedPeriod} (${periodShortTh}) / Period ${publishedPeriod}`,
+              `━━━━━━━━━━━━━━`,
+              `💚 รายรับ / Income: +${fmtAmt(totalIn)} บ. (${incomeTxs.length} รายการ)`,
+              ...(incCatLines.length > 0 ? incCatLines : ['  • ยังไม่มีรายการรายรับ / No income yet']),
+              `  • ช่องทาง / Method: โอนเงิน ${fmtAmt(transferIn)} บ. | เงินสด ${fmtAmt(cashIn)} บ.`,
+              `  • สถานะจัดเก็บ / Collection: ชำระแล้ว ${paidRoomCount} / ${totalRoomCount} ห้อง (${collectionPct}%)`,
+              '',
+              `❤️ รายจ่าย / Expense: -${fmtAmt(totalOut)} บ. (${expenseTxs.length} รายการ${unpaidExpCount > 0 ? ` • รอจ่าย ${unpaidExpCount}` : ''})`,
+              ...expLines,
+              '',
+              `⚖️ ดุลการเงินประจำเดือน / Monthly Net:`,
+              netBal >= 0
+                ? `✅ คงเหลือสุทธิ +${fmtAmt(netBal)} บ. (THB)`
+                : `⚠️ รายจ่ายเกินรายรับ ${fmtAmt(netBal)} บ. (THB)`,
+            ];
+            buildingFinanceText = lines.join('\n');
           }
 
           // Pre-fetch and calculate bill details for each target room
