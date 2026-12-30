@@ -6515,7 +6515,14 @@ export default function AdminCondoApp() {
           onClose={() => setReadingModalRoom(null)}
           onSaved={(updatedRoom) => {
             setRooms((prev) =>
-              prev.map((r) => (r.room_no === updatedRoom.room_no ? updatedRoom : r))
+              prev.map((r) =>
+                r.room_no === updatedRoom.room_no
+                  ? {
+                      ...updatedRoom,
+                      active_debt_plan: updatedRoom.active_debt_plan ?? r.active_debt_plan ?? null,
+                    }
+                  : r
+              )
             );
             fetchData(period);
           }}
@@ -6564,7 +6571,7 @@ export default function AdminCondoApp() {
             setRooms((prev) =>
               prev.map((r) => (r.room_no === updatedRoom.room_no ? updatedRoom : r))
             );
-            setDetailRoom(null);
+            setDetailRoom(updatedRoom);
             fetchData(period);
           }}
         />

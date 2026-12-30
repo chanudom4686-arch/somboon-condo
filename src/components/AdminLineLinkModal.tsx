@@ -158,7 +158,7 @@ export function AdminLineLinkModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
       <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-slate-800 p-5 text-white flex justify-between items-center">
+        <div className="shrink-0 bg-gradient-to-r from-emerald-600 via-teal-600 to-slate-800 p-5 text-white flex justify-between items-center">
           <div className="flex items-center gap-3">
             <span className="text-2xl p-2 bg-white/10 rounded-2xl">🔗</span>
             <div>
@@ -179,7 +179,7 @@ export function AdminLineLinkModal({
         </div>
 
         {/* Modal Body */}
-        <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4 text-xs">
+        <form onSubmit={handleSubmit} className="p-5 flex-1 min-h-0 overflow-y-auto space-y-4 text-xs">
           {/* User Selector Dropdown (if multiple users available) */}
           {availableUsers.length > 1 && (
             <div className="space-y-1.5">

@@ -5,8 +5,9 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
-import { Room, MeterLog, CondoConfig } from '@/types/condo';
+import { Room, MeterLog, CondoConfig, DebtRestructurePlan } from '@/types/condo';
 import { formatRoomNo } from '@/utils/billing';
+import { hydrateRoomsWithDebtPlans } from '@/utils/debtPlan';
 import { MeterReadingModal } from '@/components/MeterReadingModal';
 
 export default function StaffMeterReadingPage() {
@@ -57,16 +58,26 @@ export default function StaffMeterReadingPage() {
       setConfig(configMap);
       setPeriod(currentPeriod);
 
-      const { data: roomsData, error: roomsErr } = await supabase
-        .from('rooms')
-        .select('*')
-        .neq('status', 'รวมห้องคู่')
-        .order('room_no', { ascending: true });
+      const [{ data: roomsData, error: roomsErr }, { data: activePlansData }] = await Promise.all([
+        supabase
+          .from('rooms')
+          .select('*')
+          .neq('status', 'รวมห้องคู่')
+          .order('room_no', { ascending: true }),
+        supabase
+          .from('debt_restructure_plans')
+          .select('*')
+          .eq('status', 'active'),
+      ]);
       if (roomsErr) throw new Error(roomsErr.message);
       if (roomsData) {
+        const filteredRooms = (roomsData as Room[]).filter(
+          (r) => !['065', '145', '165', '187'].includes(r.room_no)
+        );
         setRooms(
-          (roomsData as Room[]).filter(
-            (r) => !['065', '145', '165', '187'].includes(r.room_no)
+          hydrateRoomsWithDebtPlans(
+            filteredRooms,
+            (activePlansData || []) as DebtRestructurePlan[]
           )
         );
       }
@@ -392,7 +403,14 @@ export default function StaffMeterReadingPage() {
           onClose={() => setReadingRoom(null)}
           onSaved={(updatedRoom) => {
             setRooms((prev) =>
-              prev.map((r) => (r.room_no === updatedRoom.room_no ? updatedRoom : r))
+              prev.map((r) =>
+                r.room_no === updatedRoom.room_no
+                  ? {
+                      ...updatedRoom,
+                      active_debt_plan: updatedRoom.active_debt_plan ?? r.active_debt_plan ?? null,
+                    }
+                  : r
+              )
             );
             fetchData();
           }}

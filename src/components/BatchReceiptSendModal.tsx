@@ -476,7 +476,7 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
     <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3 overflow-y-auto">
       <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Modal Header */}
-        <div className="bg-slate-900 text-white px-5 py-3.5 flex justify-between items-center">
+        <div className="shrink-0 bg-slate-900 text-white px-5 py-3.5 flex justify-between items-center">
           <div className="flex items-center gap-2">
             <span className="text-xl">📲</span>
             <div>
@@ -496,7 +496,7 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
         </div>
 
         {/* Modal Body */}
-        <div className="p-4 overflow-y-auto space-y-3.5 text-xs flex-1">
+        <div className="p-4 overflow-y-auto space-y-3.5 text-xs flex-1 min-h-0">
           {/* Live LINE Quota Banner */}
           <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-slate-700 font-semibold">
@@ -757,7 +757,7 @@ export const BatchReceiptSendModal: React.FC<BatchReceiptSendModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="bg-slate-50 px-5 py-3 border-t flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="shrink-0 bg-slate-50 px-5 py-3 border-t flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="text-slate-600 flex flex-wrap items-center gap-1.5">
             <span>
               เลือก <b className="text-blue-700 font-mono text-sm">{selectedRoomNos.length}</b> ห้อง • ส่ง LINE จริง{' '}

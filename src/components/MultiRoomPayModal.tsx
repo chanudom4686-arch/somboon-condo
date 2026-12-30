@@ -253,7 +253,7 @@ export const MultiRoomPayModal: React.FC<MultiRoomPayModalProps> = ({
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3 overflow-y-auto">
       <div className="bg-white w-full max-w-xl rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
-        <div className="bg-slate-900 text-white px-5 py-3.5 flex justify-between items-center">
+        <div className="shrink-0 bg-slate-900 text-white px-5 py-3.5 flex justify-between items-center">
           <div>
             <h2 className="font-bold text-sm sm:text-base flex items-center gap-1.5">
               <span>👥</span>
@@ -272,7 +272,7 @@ export const MultiRoomPayModal: React.FC<MultiRoomPayModalProps> = ({
         </div>
 
         {/* Form Body */}
-        <div className="p-4 space-y-3.5 text-xs overflow-y-auto">
+        <div className="p-4 space-y-3.5 text-xs flex-1 min-h-0 overflow-y-auto">
           {errorMsg && (
             <div className="bg-red-50 border border-red-200 text-red-700 p-2.5 rounded-xl text-xs font-medium">
               {errorMsg}
@@ -428,7 +428,7 @@ export const MultiRoomPayModal: React.FC<MultiRoomPayModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-3 bg-slate-50 border-t flex gap-2">
+        <div className="shrink-0 p-3 bg-slate-50 border-t flex gap-2">
           <button
             type="button"
             onClick={onClose}

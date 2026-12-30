@@ -345,6 +345,12 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
   };
 
   useEffect(() => {
+    setOwnerAdvanceDeductMode(
+      room.owner_advance_deduct_mode === 'common_fee_only' ? 'common_fee_only' : 'full_bill'
+    );
+  }, [room.room_no, room.owner_advance_deduct_mode]);
+
+  useEffect(() => {
     loadLedger();
     loadDebtData();
   }, [room.room_no]);
@@ -1641,26 +1647,26 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-[#1E3A5F]/60 backdrop-blur-xs flex items-center justify-center p-3 overflow-y-auto">
-      <div className="bg-white w-full max-w-lg rounded-2xl shadow-xl border border-[#D9E2EC] overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="bg-white w-full max-w-xl rounded-2xl shadow-xl border border-[#D9E2EC] overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header (No Floor Reference) */}
-        <div className="bg-[#1E3A5F] text-[#EDF2F7] px-5 py-3.5 flex items-center justify-between border-b border-[#162D4A]">
+        <div className="shrink-0 bg-[#1E3A5F] text-[#EDF2F7] px-5 py-3.5 flex items-center justify-between border-b border-[#162D4A]">
           <div>
             <h3 className="text-lg font-bold text-[#EDF2F7]">ห้อง {formatRoomNo(room.room_no)}</h3>
             <p className="text-xs text-[#D9E2EC]">ประเภท: {room.room_type} • สถานะ: {room.status}</p>
           </div>
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-[#162D4A] text-[#D9E2EC] hover:text-white flex items-center justify-center cursor-pointer transition"
+            className="w-8 h-8 rounded-full bg-[#162D4A] text-[#D9E2EC] hover:text-white flex items-center justify-center cursor-pointer transition shrink-0"
           >
             ✕
           </button>
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex border-b border-[#D9E2EC] bg-[#EDF2F7] text-[11px] font-medium overflow-x-auto">
+        <div className="shrink-0 flex border-b border-[#D9E2EC] bg-[#EDF2F7] text-xs font-medium">
           <button
             onClick={() => setActiveTab('info')}
-            className={`flex-1 min-w-[88px] py-2.5 px-1 border-b-2 text-center cursor-pointer transition ${
+            className={`flex-1 whitespace-nowrap py-2.5 px-2 border-b-2 text-center cursor-pointer transition ${
               activeTab === 'info'
                 ? 'border-[#1E3A5F] text-[#1E3A5F] font-bold bg-white'
                 : 'border-transparent text-[#52657A] hover:text-[#1E3A5F]'
@@ -1670,7 +1676,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
           </button>
           <button
             onClick={() => setActiveTab('wallet')}
-            className={`flex-1 min-w-[96px] py-2.5 px-1 border-b-2 text-center cursor-pointer transition ${
+            className={`flex-1 whitespace-nowrap py-2.5 px-2 border-b-2 text-center cursor-pointer transition ${
               activeTab === 'wallet'
                 ? 'border-blue-600 text-blue-600 font-bold bg-white'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -1680,7 +1686,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
           </button>
           <button
             onClick={() => setActiveTab('debt')}
-            className={`flex-1 min-w-[100px] py-2.5 px-1 border-b-2 text-center cursor-pointer transition ${
+            className={`flex-1 whitespace-nowrap py-2.5 px-2 border-b-2 text-center cursor-pointer transition ${
               activeTab === 'debt'
                 ? 'border-amber-600 text-amber-700 font-bold bg-white'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -1690,7 +1696,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
           </button>
           <button
             onClick={() => setActiveTab('status')}
-            className={`flex-1 min-w-[88px] py-2.5 px-1 border-b-2 text-center cursor-pointer transition ${
+            className={`flex-1 whitespace-nowrap py-2.5 px-2 border-b-2 text-center cursor-pointer transition ${
               activeTab === 'status'
                 ? 'border-blue-600 text-blue-600 font-bold bg-white'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -1702,7 +1708,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
 
         {message && (
           <div
-            className={`mx-4 mt-3 p-2.5 rounded-lg text-xs flex justify-between items-center ${
+            className={`shrink-0 mx-4 mt-3 p-2.5 rounded-lg text-xs flex justify-between items-center ${
               message.type === 'success'
                 ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                 : 'bg-red-50 text-red-800 border border-red-200'
@@ -1715,7 +1721,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
 
         {/* Tab 1: Info */}
         {activeTab === 'info' && (
-          <div className="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
+          <div className="p-4 space-y-3 overflow-y-auto flex-1 min-h-0 text-xs">
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-slate-600 font-medium block mb-1">ประเภทห้อง (ค่าส่วนกลาง)</label>
@@ -1898,7 +1904,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
 
         {/* Tab 2: 4-Pocket Wallets (Fundraising Credit, Common Fee Prepaid, Owner Advance & Bill Deposit) */}
         {activeTab === 'wallet' && (
-          <div className="p-4 space-y-4 overflow-y-auto flex-1 text-xs">
+          <div className="p-4 space-y-4 overflow-y-auto flex-1 min-h-0 text-xs">
             {/* 4 Wallet Balance Cards (2x2 Grid) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div className="bg-indigo-50 border border-indigo-300 p-3 rounded-xl">
@@ -1927,7 +1933,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                     type="button"
                     disabled={isSubmitting}
                     onClick={() => handleToggleOwnerAdvanceMode('full_bill')}
-                    className={`flex-1 py-1 px-1.5 rounded text-[10px] font-bold border transition ${
+                    className={`flex-1 whitespace-nowrap cursor-pointer py-1 px-1.5 rounded text-[10px] font-bold border transition ${
                       ownerAdvanceDeductMode === 'full_bill'
                         ? 'bg-amber-600 text-white border-amber-700'
                         : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
@@ -1939,7 +1945,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                     type="button"
                     disabled={isSubmitting}
                     onClick={() => handleToggleOwnerAdvanceMode('common_fee_only')}
-                    className={`flex-1 py-1 px-1.5 rounded text-[10px] font-bold border transition ${
+                    className={`flex-1 whitespace-nowrap cursor-pointer py-1 px-1.5 rounded text-[10px] font-bold border transition ${
                       ownerAdvanceDeductMode === 'common_fee_only'
                         ? 'bg-amber-600 text-white border-amber-700'
                         : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
@@ -2063,7 +2069,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                   type="button"
                   disabled={isSubmitting}
                   onClick={handleAddCommonFeePrepaid}
-                  className="py-2 px-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-[11.5px] disabled:opacity-50"
+                  className="py-2.5 px-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-[11px] flex items-center justify-center text-center leading-snug cursor-pointer disabled:opacity-50"
                 >
                   🏠 รับค่าส่วนกลางล่วงหน้า (เฉพาะส่วนกลาง)
                 </button>
@@ -2071,7 +2077,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
                   type="button"
                   disabled={isSubmitting}
                   onClick={handleAddBillPrepaid}
-                  className="py-2 px-2 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg text-[11.5px] disabled:opacity-50"
+                  className="py-2.5 px-2 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg text-[11px] flex items-center justify-center text-center leading-snug cursor-pointer disabled:opacity-50"
                 >
                   💵 รับเงินฝากจ่ายบิล (หักทั้งบิล)
                 </button>
@@ -2466,7 +2472,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
 
         {/* Tab 3: Debt Restructure Plan (Single Mode: Fixed Monthly Total Cap) */}
         {activeTab === 'debt' && (
-          <div className="p-4 space-y-4 overflow-y-auto flex-1 text-xs">
+          <div className="p-4 space-y-4 overflow-y-auto flex-1 min-h-0 text-xs">
             {!activeDebtPlan ? (
               <div className="space-y-3">
                 <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-1">
@@ -2817,7 +2823,7 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
 
         {/* Tab 4: Status / Problem Room */}
         {activeTab === 'status' && (
-          <div className="p-4 space-y-4 overflow-y-auto flex-1 text-xs">
+          <div className="p-4 space-y-4 overflow-y-auto flex-1 min-h-0 text-xs">
             <div>
               <label className="text-slate-700 font-bold block mb-1">สถานะห้อง</label>
               <select
@@ -2867,8 +2873,8 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
       {/* ADVANCE / ANNUAL INVOICE OVERLAY (BEFORE PAYMENT) */}
       {advanceInvoice && (
         <div className="fixed inset-0 z-[60] bg-black/75 flex items-center justify-center p-3 overflow-y-auto">
-          <div className="bg-white w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden flex flex-col my-auto">
-            <div className="bg-slate-900 text-white px-5 py-3.5 flex justify-between items-center">
+          <div className="bg-white w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+            <div className="shrink-0 bg-slate-900 text-white px-5 py-3.5 flex justify-between items-center">
               <div className="flex items-center gap-2">
                 <span className="text-xl">📄</span>
                 <div>
@@ -2881,13 +2887,13 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
               <button
                 type="button"
                 onClick={() => setAdvanceInvoice(null)}
-                className="text-white/80 hover:text-white p-1 rounded-full text-lg leading-none"
+                className="text-white/80 hover:text-white p-1 rounded-full text-lg leading-none shrink-0 cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            <div className="p-4 space-y-3 overflow-x-auto">
+            <div className="p-4 space-y-3 flex-1 min-h-0 overflow-y-auto overflow-x-auto">
               {/* Controls outside captured invoice DOM */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs bg-slate-50 border border-slate-200 rounded-xl p-2.5">
                 <div>
@@ -3110,8 +3116,8 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
       {/* ADVANCE / ANNUAL DEPOSIT RECEIPT OVERLAY */}
       {advanceReceipt && (
         <div className="fixed inset-0 z-[60] bg-black/75 flex items-center justify-center p-3 overflow-y-auto">
-          <div className="bg-white w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden flex flex-col my-auto">
-            <div className="bg-indigo-700 text-white px-5 py-3.5 flex justify-between items-center">
+          <div className="bg-white w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+            <div className="shrink-0 bg-indigo-700 text-white px-5 py-3.5 flex justify-between items-center">
               <div className="flex items-center gap-2">
                 <span className="text-xl">🧾</span>
                 <div>
@@ -3122,13 +3128,13 @@ export const RoomDetailModal: React.FC<RoomDetailModalProps> = ({
               <button
                 type="button"
                 onClick={() => setAdvanceReceipt(null)}
-                className="text-white/80 hover:text-white p-1 rounded-full text-lg leading-none"
+                className="text-white/80 hover:text-white p-1 rounded-full text-lg leading-none shrink-0 cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            <div className="p-4 space-y-3.5 overflow-x-auto">
+            <div className="p-4 space-y-3.5 flex-1 min-h-0 overflow-y-auto overflow-x-auto">
               <div className="flex items-center justify-center gap-2 text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
                 <span className="text-slate-600 font-semibold">ช่องทางรับชำระบนใบเสร็จ:</span>
                 {(['โอนเงิน', 'เงินสด'] as const).map((m) => (

@@ -435,7 +435,7 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
     <div className="fixed inset-0 z-50 bg-[#1E3A5F]/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
       <div className="bg-[#EDF2F7] w-full max-w-2xl rounded-2xl shadow-2xl border border-[#D9E2EC] overflow-hidden flex flex-col max-h-[95vh]">
         {/* Header */}
-        <div className="bg-[#1E3A5F] text-[#EDF2F7] px-5 py-3.5 flex items-center justify-between border-b border-[#162D4A]">
+        <div className="shrink-0 bg-[#1E3A5F] text-[#EDF2F7] px-5 py-3.5 flex items-center justify-between border-b border-[#162D4A]">
           <div>
             <h3 className="text-base font-bold text-[#EDF2F7]">
               ✏️ จัดการรายการบิล / เพิ่มค่าใช้จ่าย / ส่วนลด — ห้อง {formatRoomNo(room.room_no)}
@@ -454,7 +454,7 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-4 space-y-4 overflow-y-auto flex-1 text-xs">
+        <div className="p-4 space-y-4 overflow-y-auto flex-1 min-h-0 text-xs">
           {errorMsg && (
             <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-xl font-medium">
               {errorMsg}
@@ -976,7 +976,7 @@ export const BillEditModal: React.FC<BillEditModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-3 bg-slate-100 border-t flex gap-2">
+        <div className="shrink-0 p-3 bg-slate-100 border-t flex gap-2">
           <button
             type="button"
             onClick={onClose}

@@ -291,7 +291,12 @@ export const MeterReadingModal: React.FC<MeterReadingModalProps> = ({
             common_fee_amount: billCalc.common_fee,
             contribution_deducted: billCalc.contribution_deducted,
             common_fee_prepaid_deducted: billCalc.common_fee_prepaid_deducted,
+            owner_advance_deducted: billCalc.owner_advance_deducted,
             prepaid_deducted: billCalc.prepaid_deducted,
+            debt_plan_id: billCalc.debt_plan_id || null,
+            debt_installment_due: billCalc.debt_installment_due,
+            debt_balance_before: billCalc.debt_plan_id ? billCalc.debt_balance_before : null,
+            debt_balance_after: billCalc.debt_plan_id ? billCalc.debt_balance_after : null,
             total_amount: billCalc.total_amount,
             meter_photo_url: photoUrl,
             is_verified: isAdminMode ? true : (existingLog?.is_verified || false),
@@ -348,7 +353,10 @@ export const MeterReadingModal: React.FC<MeterReadingModalProps> = ({
         }
       }
 
-      onSaved(updatedRoom);
+      onSaved({
+        ...updatedRoom,
+        active_debt_plan: room.active_debt_plan ?? null,
+      });
 
       if (autoNext && onNextRoom) {
         onNextRoom();

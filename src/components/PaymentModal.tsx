@@ -565,9 +565,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   if (successReceipt) {
     return (
       <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 overflow-y-auto">
-        <div className="bg-white w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden flex flex-col my-auto">
+        <div className="bg-white w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
           {/* Top Bar */}
-          <div className="bg-emerald-700 text-white px-5 py-3.5 flex justify-between items-center">
+          <div className="shrink-0 bg-emerald-700 text-white px-5 py-3.5 flex justify-between items-center">
             <div className="flex items-center gap-2">
               <span className="text-xl">✅</span>
               <div>
@@ -577,13 +577,13 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             </div>
             <button
               onClick={onClose}
-              className="text-white/80 hover:text-white p-1 rounded-full text-lg leading-none"
+              className="text-white/80 hover:text-white p-1 rounded-full text-lg leading-none shrink-0 cursor-pointer"
             >
               ✕
             </button>
           </div>
 
-          <div className="p-4 space-y-3.5 overflow-x-auto">
+          <div className="p-4 space-y-3.5 flex-1 min-h-0 overflow-y-auto overflow-x-auto">
             {/* Visual Receipt Node to capture as Image (Official Web Layout, High DPI) */}
             {(() => {
               const customLineItems = getPrintableCustomItems(billCalc.special_items_note, billCalc.special_items);
@@ -877,9 +877,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   // ==========================================
   return (
     <div className="fixed inset-0 z-50 bg-[#1E3A5F]/60 backdrop-blur-xs flex items-center justify-center p-3 overflow-y-auto">
-      <div className="bg-white w-full max-w-md rounded-2xl shadow-xl border border-[#D9E2EC] overflow-hidden flex flex-col">
+      <div className="bg-white w-full max-w-md rounded-2xl shadow-xl border border-[#D9E2EC] overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
-        <div className="bg-[#1E3A5F] text-[#EDF2F7] px-5 py-3.5 flex justify-between items-center border-b border-[#162D4A]">
+        <div className="shrink-0 bg-[#1E3A5F] text-[#EDF2F7] px-5 py-3.5 flex justify-between items-center border-b border-[#162D4A]">
           <div>
             <h2 className="font-bold text-sm sm:text-base">💰 บันทึกรับชำระเงิน & ออกใบเสร็จ</h2>
             <p className="text-xs text-[#D9E2EC]">
@@ -888,14 +888,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-[#162D4A] text-[#D9E2EC] hover:text-white flex items-center justify-center leading-none cursor-pointer transition"
+            className="w-8 h-8 rounded-full bg-[#162D4A] text-[#D9E2EC] hover:text-white flex items-center justify-center leading-none shrink-0 cursor-pointer transition"
           >
             ✕
           </button>
         </div>
 
         {/* Content */}
-        <div className="p-4 space-y-3.5 text-xs">
+        <div className="p-4 space-y-3.5 text-xs flex-1 min-h-0 overflow-y-auto">
           {errorMessage && (
             <div className="bg-red-50 border border-red-200 text-red-700 p-2.5 rounded-xl text-xs font-medium">
               {errorMessage}
@@ -920,6 +920,31 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               </span>
             </div>
           </div>
+
+          {/* Debt Restructure Plan Breakdown Summary (Regular Bill + Debt Deduction) */}
+          {billCalc.debt_installment_due > 0 && (
+            <div className="bg-amber-50 border border-amber-300 rounded-xl p-2.5 text-[11px] space-y-1">
+              <div className="flex justify-between">
+                <span className="text-amber-900">ยอดบิลปกติรอบนี้ / Regular Bill:</span>
+                <span className="font-mono font-bold text-slate-900">
+                  {billCalc.regular_bill_amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-amber-900">ชำระหักยอดค้าง / Debt Deduction:</span>
+                <span className="font-mono font-bold text-amber-800">
+                  +{billCalc.debt_installment_due.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บ.
+                </span>
+              </div>
+              <div className="flex justify-between border-t border-amber-200 pt-1 text-[10.5px] text-amber-950 font-mono">
+                <span>ยอดค้างคงเหลือ / Debt Balance:</span>
+                <span>
+                  {billCalc.debt_balance_before.toLocaleString('th-TH', { minimumFractionDigits: 2 })} ➔{' '}
+                  <b>{billCalc.debt_balance_after.toLocaleString('th-TH', { minimumFractionDigits: 2 })}</b> บ.
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* Late Payment & Suggested Late Fee Section */}
           <div className="bg-amber-50/70 border border-amber-300 rounded-xl p-3 space-y-2">
@@ -1045,7 +1070,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-3 bg-slate-50 border-t flex gap-2">
+        <div className="shrink-0 p-3 bg-slate-50 border-t flex gap-2">
           <button
             type="button"
             onClick={onClose}
